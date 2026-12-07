@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Camera, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ScanEye } from 'lucide-react';
+import JSZip from 'jszip';
+import { Camera, Copy, Download, FilePlus2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, ScanEye, Trash2, Upload } from 'lucide-react';
 import type { Device, DevicePort, DeviceType, Floor, Measurement, PhotoCategory, PhotoMarker, ProjectPhoto, ProjectSnapshot, Room, RoomCategory, Route, Selection, ServiceCategory, ThemeMode, ToolMode, Vec2, Vec3, ViewMode, Wall } from '../shared/types';
 import { SOFTWARE_NAME } from '../shared/branding';
-import { api } from './api';
+import { api, type ProjectBackup, type ProjectSummary } from './api';
 import { categoryIdForService, ROUTE_SERVICE_COMPATIBILITY } from './catalog';
-import { ElevationDialog } from './components/ElevationDialog';
+import { ElevationDialog, type SchemeSheetType } from './components/ElevationDialog';
+import { DiagnosticsDialog } from './components/DiagnosticsDialog';
 import { CustomDeviceTypeDialog } from './components/CustomDeviceTypeDialog';
 import { FloorTransitionDialog } from './components/FloorTransitionDialog';
-import { FurnitureDialog } from './components/FurnitureDialog';
+import { FloorCopyDialog } from './components/FloorCopyDialog';
+import { RoomCreateDialog, type NewRoomDetails } from './components/RoomCreateDialog';
+import { copySelectionToFloors } from './lib/floorCopy';
+import { buildRoomDrawingPlan, roomBoundaryWallIds, validRoomBoundary } from './lib/roomDrawing';
 import { LevelManagerDialog } from './components/LevelManagerDialog';
+import { OpeningWidthDialog } from './components/OpeningWidthDialog';
+import { columnBase } from './lib/columnBase';
+import { nudgeWalls } from './lib/wallMovement';
+import { toolInstruction } from './lib/toolInstructions';
 import { LeftSidebar } from './components/LeftSidebar';
 import { LightingPanel } from './components/LightingPanel';
 import { LightingSidebar } from './components/LightingSidebar';
@@ -22,18 +31,19 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { TopToolbar } from './components/TopToolbar';
 import { ViewSnapshotDialog } from './components/ViewSnapshotDialog';
 import { HouseViewport, type ViewCommand } from './editor/HouseViewport';
-import { addVerticalClearanceAtCrossings, confineRouteToAssociatedWalls, constrainRoutePointToWallLining, deviceRouteEndpointWorldPosition, distance3, findRouteIntersections, mountingRotation, orderWallBoundaryWithGaps, orthogonalizeWallRoutePoints, pointInPolygon, polygonArea, polygonEdgesCross, preferredDevicePort, projectDevicePositionOntoWall, proposeRouteClearanceSolution, reattachDeviceToWall, reattachRouteEndpointsToDevice, resolveRouteConflicts, routeDisplayDiameterMm, routeEndpointShellCrossing, routePairClearanceMm, routePointsKeepDeviceClearance, routeSurfaceBounds, stackFloorRoutes, wallAtPlanPoint, wallBackFaceRecessMm, wallCenterDepthForBackFaceRecess, wallLength, wallLocalToWorld, wallMountedPosition, wallServiceDepthMm, worldToWallLocal, verticalTransitionBounds } from './lib/geometry';
-import { commitHistory, createDefaultProject, createHistory, normalizeConcealedRouteSurfaces, redoHistory, removeDevicesAndConnectedRoutes, serializeProject, startingFloorId, undoHistory, upgradeProject, type HistoryState } from './lib/project';
+import { deviceVerticalHalfExtentMm, addVerticalClearanceAtCrossings, confineRouteToAssociatedWalls, constrainRoutePointToWallLining, deviceRouteEndpointWorldPosition, distance3, enforceRackCableExitRoute, findRouteIntersections, mountingRotation, orderWallBoundaryWithGaps, orthogonalizeWallRoutePoints, pointInPolygon, polygonArea, polygonEdgesCross, preferredDevicePort, projectDevicePositionOntoWall, proposeRouteClearanceSolution, reattachDeviceToWall, reattachRouteEndpointsToDevice, resolveRouteConflicts, routeDisplayDiameterMm, routeEndpointShellCrossing, routePairClearanceMm, routePointsKeepDeviceClearance, routeSurfaceBounds, stackFloorRoutes, wallAtPlanPoint, wallBackFaceRecessMm, wallCenterDepthForBackFaceRecess, wallLength, wallLocalToWorld, wallMountedPosition, wallServiceDepthMm, worldToWallLocal, verticalTransitionBounds } from './lib/geometry';
+import { commitHistory, createDefaultProject, createHistory, normalizeConcealedRouteSurfaces, redoHistory, removeDevicesAndConnectedRoutes, startingFloorId, undoHistory, upgradeProject, type HistoryState } from './lib/project';
 import { ETHERNET_PAIR_COLORS, ITALIAN_CONDUCTOR_COLORS } from './lib/italianColors';
 import { useI18n } from './lib/i18n';
 import { formatRouteName } from './lib/routeNaming';
-import { createDefaultRackSystem, synchronizeRackExternalPorts } from './lib/rack';
+import { createDefaultRackConfiguration, createRackSystemFromConfiguration, synchronizeRackExternalPorts } from './lib/rack';
 import { reassignRouteDevicePort, routeEndpointDirectionsCoherent, routeFlowFromEndpointPorts, type RouteEndpointRole } from './lib/ports';
 import { validRiserRouteLinks } from './lib/riser';
 import { dimensionsForDevicePorts } from './lib/devicePorts';
 import { analyzeLightingNetwork, lightingVisibleDeviceIds } from './lib/lightingNetwork';
 import { findRouteLayoutIssues, type RouteLayoutIssue } from './lib/routeLayout';
 import { loadLocalAppIcon, readLocalAppIcon, resetLocalAppIcon, saveLocalAppIcon } from './lib/appBranding';
+import { applyAppPalette, loadLocalAppPalette, saveLocalAppPalette, type AppPaletteId } from './lib/appPalette';
 
 type SaveState = 'saved' | 'saving' | 'error';
 
@@ -43,16 +53,38 @@ function selectionIsLocked(project: ProjectSnapshot, selection: Selection) {
     .some((item) => ids.has(item.id) && item.locked);
 }
 
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = fileName; anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const backupPhotos = (backup: unknown): ProjectPhoto[] => {
+  if (!backup || typeof backup !== 'object' || !('project' in backup)) return [];
+  const project = (backup as { project?: { photoMarkers?: Array<{ photos?: ProjectPhoto[] }> } }).project;
+  if (!Array.isArray(project?.photoMarkers)) return [];
+  return project.photoMarkers.flatMap((marker) => Array.isArray(marker.photos) ? marker.photos : []);
+};
+
+const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Photo backup data is invalid.')); reader.onerror = () => reject(reader.error ?? new Error('Photo backup data could not be read.')); reader.readAsDataURL(blob);
+});
+
 export default function App() {
   const { t, language } = useI18n();
   const [appIconUrl, setAppIconUrl] = useState(loadLocalAppIcon);
+  const [appPalette, setAppPalette] = useState<AppPaletteId>(loadLocalAppPalette);
   const [history, setHistory] = useState<HistoryState<ProjectSnapshot> | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [floorCopySelection,setFloorCopySelection]=useState<Selection|null>(null);
+  const [pendingRoom,setPendingRoom]=useState<{boundary:Vec2[];wallIds:string[];floorId:string}|null>(null);
   const [tool, setTool] = useState<ToolMode>('select');
   const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'view'>('edit');
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [propertiesPanelCollapsed, setPropertiesPanelCollapsed] = useState(false);
+  const [lightingLeftCollapsed, setLightingLeftCollapsed] = useState(false);
+  const [lightingRightCollapsed, setLightingRightCollapsed] = useState(false);
   const [activeFloorId, setActiveFloorId] = useState('');
+  const [openingWidthId,setOpeningWidthId]=useState<string>();
   const [placementType, setPlacementType] = useState<DeviceType>();
   const [routeKind, setRouteKind] = useState<Route['kind'] | 'junction' | 'transition'>('cable');
   const [routeService, setRouteService] = useState<ServiceCategory>('electrical');
@@ -66,16 +98,18 @@ export default function App() {
   const [pendingProjectionView, setPendingProjectionView] = useState<'top' | 'iso'>();
   const [visibleServices, setVisibleServices] = useState<Set<ServiceCategory>>(new Set());
   const [saveState, setSaveState] = useState<SaveState>('saved');
-  const [elevation, setElevation] = useState<{ open: boolean; batch: boolean }>({ open: false, batch: false });
+  const [lastSavedAt, setLastSavedAt] = useState<string>();
+  const [saveErrorMessage, setSaveErrorMessage] = useState<string>();
+  const [elevation, setElevation] = useState<{ open: boolean; batch: boolean; sheetType?: SchemeSheetType; roomId?: string }>({ open: false, batch: false });
   const [projectManager, setProjectManager] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [conflictReview, setConflictReview] = useState<{ items: ReturnType<typeof findRouteIntersections>; index: number; solution: boolean }>();
   const [layoutReview, setLayoutReview] = useState<{ items: RouteLayoutIssue[]; index: number; solution: boolean }>();
   const [customTypeOpen, setCustomTypeOpen] = useState(false);
   const [levelManagerOpen, setLevelManagerOpen] = useState(false);
-  const [furnitureOpen, setFurnitureOpen] = useState(false);
   const [pendingTransition, setPendingTransition] = useState<{ position: Vec3; wallId?: string }>();
-  const [projectList, setProjectList] = useState<Array<{ id: string; title: string; updatedAt: string }>>([]);
+  const [projectList, setProjectList] = useState<ProjectSummary[]>([]);
   const [firstRun, setFirstRun] = useState(false);
   const [status, setStatus] = useState({ x: 0, y: 0, z: 0 });
   const [notice, setNotice] = useState('Ready');
@@ -107,7 +141,7 @@ export default function App() {
   }, [pendingProjectionView, projection]);
   const selectedLocked = !!project && !!selection && selectionIsLocked(project, selection);
   const routeIntersections = useMemo(() => project ? findRouteIntersections(project.routes, project.preferences.routeOverlapPriorities, project.preferences.routeSeparationMm, project.preferences.routeDiameterMm) : [], [project?.routes, project?.preferences.routeOverlapPriorities, project?.preferences.routeSeparationMm, project?.preferences.routeDiameterMm]);
-  const routeLayoutIssues = useMemo(() => project && settingsOpen ? findRouteLayoutIssues(project) : [], [project, settingsOpen]);
+  const routeLayoutIssues = useMemo(() => project && diagnosticsOpen ? findRouteLayoutIssues(project) : [], [project, diagnosticsOpen]);
   const activeConflict = conflictReview?.items[conflictReview.index];
   const activeLayoutIssue = layoutReview?.items[layoutReview.index];
   const proposedConflictRoute = useMemo(() => { if (!project || !activeConflict) return undefined; const route = project.routes.find((item) => item.id === activeConflict.routeBId); const other = project.routes.find((item) => item.id === activeConflict.routeAId); return route ? proposeRouteClearanceSolution(route, activeConflict.point, other ? routePairClearanceMm(route, other, project.preferences.routeSeparationMm, project.preferences.routeDiameterMm) : Math.max(project.preferences.routeSeparationMm[route.serviceCategory] ?? 30, routeDisplayDiameterMm(route, project.preferences.routeDiameterMm)), project.routes, project.walls, undefined, { bendRadiusMm: project.preferences.routeBendRadiusMm[route.serviceCategory] ?? 0, diameterMm: routeDisplayDiameterMm(route, project.preferences.routeDiameterMm), surfaceBounds: routeSurfaceBounds(project.floors, route.floorId), turnPenaltyMm: project.preferences.routeTurnPenaltyMm }) : undefined; }, [activeConflict, project]);
@@ -136,21 +170,23 @@ export default function App() {
         if (!active) return;
         setFirstRun(false);
         setHistory(createHistory(loaded)); setActiveFloorId(startingFloorId(loaded)); setVisibleServices(new Set(loaded.categories.map((category) => category.serviceCategory)));
+        setLastSavedAt(loaded.updatedAt); setSaveState('saved'); setSaveErrorMessage(undefined);
         setProjectList(list.map((item) => item.id === loaded.id ? { ...item, title: loaded.title } : item));
       } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not start the local project.'); }
     })();
     return () => { active = false; };
   }, []);
 
-  const createProject = async (title: string) => {
+  const createProject = async (title: string, description = '') => {
     const name = title.trim() || 'Untitled house project';
     setNotice('Creating local project…');
     try {
-      const created = upgradeProject(await api.saveProject(createDefaultProject(name)));
+      const created = upgradeProject(await api.saveProject({ ...createDefaultProject(name), description: description.trim() }));
       setHistory(createHistory(created));
       setActiveFloorId(startingFloorId(created));
       setVisibleServices(new Set(created.categories.map((category) => category.serviceCategory)));
-      setProjectList([{ id: created.id, title: created.title, updatedAt: created.updatedAt }]);
+      setProjectList(await api.listProjects());
+      setLastSavedAt(created.updatedAt); setSaveState('saved'); setSaveErrorMessage(undefined);
       setFirstRun(false);
       setNotice('Local project created.');
     } catch (error) {
@@ -161,9 +197,9 @@ export default function App() {
 
   const saveNow = useCallback(async (snapshot?: ProjectSnapshot) => {
     const target = snapshot ?? history?.present; if (!target) return;
-    setSaveState('saving');
-    try { const saved = await api.saveProject(target); setSaveState('saved'); setNotice(`Saved locally at ${new Date(saved.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`); }
-    catch (error) { setSaveState('error'); setNotice(error instanceof Error ? error.message : 'Local save failed.'); }
+    setSaveState('saving'); setSaveErrorMessage(undefined);
+    try { const saved = await api.saveProject(target); setSaveState('saved'); setLastSavedAt(saved.updatedAt); }
+    catch (error) { setSaveState('error'); setSaveErrorMessage(error instanceof Error ? error.message : 'Local save failed.'); }
   }, [history?.present]);
 
   useEffect(() => {
@@ -172,6 +208,12 @@ export default function App() {
     const timer = window.setTimeout(() => saveNow(project), 800);
     return () => window.clearTimeout(timer);
   }, [project, saveNow]);
+
+  useEffect(() => {
+    if (!project || saveState !== 'error') return;
+    const timer = window.setTimeout(() => saveNow(project), 5000);
+    return () => window.clearTimeout(timer);
+  }, [project, saveNow, saveState]);
 
   const commit = useCallback((updater: (current: ProjectSnapshot) => ProjectSnapshot) => {
     setHistory((state) => state ? commitHistory(state, { ...updater(state.present), updatedAt: new Date().toISOString() }) : state);
@@ -197,6 +239,8 @@ export default function App() {
   }, [project]);
   const chooseTool = useCallback((next: ToolMode) => {
     setTool(next);
+    if(next==='device'){setPlacementType(undefined);setLeftSidebarCollapsed(false);}
+    if(next==='room'){setSelection(null);setIsolatedRoomId(undefined);}
     if (next === 'route') {
       setSelection((current) => current?.type === 'device' ? current : null);
     }
@@ -217,7 +261,7 @@ export default function App() {
   const choosePlacementType = useCallback((type: DeviceType) => {
     setPlacementType(type);
     if (type.serviceCategory !== 'structural') setVisibleServices((current) => new Set(current).add(type.serviceCategory));
-    setTool(type.serviceCategory === 'structural' ? 'structure' : type.serviceCategory === 'storage' ? 'container' : 'device');
+    setTool(type.family==='structure'?'structure':type.serviceCategory === 'storage' ? 'container' : 'device');
   }, []);
   useEffect(() => {
     if (viewMode !== 'xray' && selection?.type === 'route') setSelection(null);
@@ -262,10 +306,17 @@ export default function App() {
       const association = patch.associationType ?? existing.associationType; const backFace = patch.backFace ?? existing.backFace; const dimensions = patch.dimensions ?? existing.dimensions; const wall = existing.wallId ? current.walls.find((item) => item.id === existing.wallId) : undefined;
       let adjustedPatch: Partial<Device> = { ...patch, rotationDeg: patch.rotationDeg ?? (patch.associationType || patch.backFace ? mountingRotation(backFace, association, wall, existing.wallSide) : existing.rotationDeg) };
       const opening = ['door-opening', 'window-opening'].includes(existing.typeId);
+      if(association==='wall'&&wall&&!opening&&(patch.backFace||patch.associationType||patch.dimensions)&&patch.depthInsideWallMm==null){
+        const recess=wallBackFaceRecessMm(wall,existing.dimensions,existing.backFace,existing.depthInsideWallMm??worldToWallLocal(wall,existing.position).depthMm);
+        const direction=existing.wallSide==='right'?-1:1;
+        const depthInsideWallMm=wallCenterDepthForBackFaceRecess(wall,dimensions,backFace,recess,direction);
+        const local=worldToWallLocal(wall,patch.position??existing.position);
+        adjustedPatch={...adjustedPatch,depthInsideWallMm,position:wallLocalToWorld(wall,local.distanceAlongMm,local.heightMm,depthInsideWallMm)};
+      }
       if (association === 'wall' && wall && adjustedPatch.position) adjustedPatch = { ...adjustedPatch, ...projectDevicePositionOntoWall(wall, adjustedPatch.position, opening) };
       else if (association === 'wall' && wall && opening && (adjustedPatch.distanceAlongWallMm != null || adjustedPatch.depthInsideWallMm != null || adjustedPatch.heightFromFloorMm != null)) adjustedPatch = { ...adjustedPatch, depthInsideWallMm: 0 };
       if (association === 'ceiling' || association === 'floor') {
-        const floor = current.floors.find((item) => item.id === existing.floorId); const room = current.rooms.find((item) => item.id === existing.roomId); const halfHeight = dimensions.height / 2; const height = association === 'ceiling' ? Math.max(halfHeight, (room?.ceilingHeightMm ?? floor?.ceilingHeightMm ?? 2700) - halfHeight) : halfHeight;
+        const floor = current.floors.find((item) => item.id === existing.floorId); const room = current.rooms.find((item) => item.id === existing.roomId); const halfHeight = deviceVerticalHalfExtentMm(dimensions,adjustedPatch.rotationDeg??existing.rotationDeg); const height = association === 'ceiling' ? Math.max(halfHeight, (room?.ceilingHeightMm ?? floor?.ceilingHeightMm ?? 2700) - halfHeight) : halfHeight;
         adjustedPatch = { ...adjustedPatch, wallId: undefined, distanceAlongWallMm: undefined, depthInsideWallMm: undefined, wallSide: undefined, mounting: 'surface', position: { ...(patch.position ?? existing.position), y: Math.round(height) }, heightFromFloorMm: Math.round(height) };
       }
       let devices = current.devices.map((device) => device.id === id ? { ...device, ...adjustedPatch } : device); let updatedDevice = devices.find((item) => item.id === id)!;
@@ -294,10 +345,20 @@ export default function App() {
     commit((current) => ({ ...current, walls: [...current.walls, wall] })); setSelection({ type: 'wall', ids: [wall.id] }); setNotice(`${wall.name} created. Enter exact dimensions in Properties.`);
   };
   const createRoom = (boundary: Vec2[], wallIds: string[] = []) => {
-    if (!project) return; const name = window.prompt('Room name', `Room ${project.rooms.length + 1}`); if (!name) return;
+    if (!project) return;
+    boundary=boundary.filter((p,i)=>!i||Math.hypot(p.x-boundary[i-1].x,p.z-boundary[i-1].z)>2).map(p=>({x:Math.round(p.x),z:Math.round(p.z)}));
+    if(boundary.length>1&&Math.hypot(boundary[0].x-boundary.at(-1)!.x,boundary[0].z-boundary.at(-1)!.z)<2)boundary=boundary.slice(0,-1);
+    if(!validRoomBoundary(boundary)){setNotice(t('Choose at least three corners without crossing the room boundary.'));return;}
     const floor = project.floors.find((item) => item.id === activeFloorId)!;
-    const room: Room = { id: crypto.randomUUID(), floorId: floor.id, name, description: '', boundary, wallIds, areaMm2: polygonArea(boundary), ceilingHeightMm: floor.ceilingHeightMm, locked: false, hidden: false };
-    commit((current) => ({ ...current, rooms: [...current.rooms, room] })); setSelection({ type: 'room', ids: [room.id] }); setTool('select');
+    if(!wallIds.length)wallIds=roomBoundaryWallIds(buildRoomDrawingPlan(project.walls.filter(w=>w.floorId===floor.id&&!w.hidden)),boundary);
+    setPendingRoom({boundary,wallIds,floorId:floor.id});
+  };
+  const confirmCreateRoom = (details:NewRoomDetails) => {
+    if(!project||!pendingRoom)return;
+    const floor=project.floors.find(f=>f.id===pendingRoom.floorId);if(!floor){setPendingRoom(null);return;}
+    const room:Room={...pendingRoom,...details,id:crypto.randomUUID(),areaMm2:polygonArea(pendingRoom.boundary),ceilingHeightMm:floor.ceilingHeightMm,locked:false,hidden:false};
+    commit(current=>({...current,rooms:[...current.rooms,room],devices:current.devices.map(device=>!device.roomId&&device.floorId===room.floorId&&pointInPolygon(device.position,room.boundary)?{...device,roomId:room.id}:device)}));
+    setPendingRoom(null);setSelection({type:'room',ids:[room.id]});setTool('select');
   };
   const createRoomFromWalls = () => {
     if (!project || selection?.type !== 'wall') return; const walls = project.walls.filter((wall) => selection.ids.includes(wall.id)); const boundary = orderWallBoundaryWithGaps(walls);
@@ -312,24 +373,28 @@ export default function App() {
     const device: Device = { id, typeId: type.id, name: `Staircase ${project.devices.filter((item) => item.typeId === type.id).length + 1}`, categoryId: type.categoryId, serviceCategory: 'structural', manufacturer: '', model: '', description: 'Simple generated staircase reference', floorId: floor.id, associationType: 'floor', position: center, heightFromFloorMm: center.y, rotationDeg: { x: 0, y: 0, z: 0 }, dimensions: { width: type.defaultDimensions.width, height: rise, depth: length }, accessibleFloorIds: upperFloor ? [floor.id, upperFloor.id] : undefined, mounting: 'surface', backFace: 'bottom', powerRequirements: '', networkRequirements: '', notes: '', installationStatus: 'planned', colorSource: 'projectConvention', showLabel: false, ports: [], customProperties: [{ key: 'Step count', value: String(stepCount) }, { key: 'Path', value: JSON.stringify(path.map(({ x, z }) => ({ x, z }))) }, ...(upperFloor ? [{ key: 'Upper floor', value: upperFloor.id }] : [])], locked: false, hidden: false };
     commit((current) => ({ ...current, devices: [...current.devices, device] })); setSelection({ type: 'device', ids: [id] }); setTool('select');
   };
-  const placeDevice = (position: Vec3, wallId?: string, pointedWallSide?: Device['wallSide'], transitionToFloorId?: string) => {
+  const placeDevice = (position: Vec3, wallId?: string, pointedWallSide?: Device['wallSide'], transitionToFloorId?: string, polygonPoints?: Vec2[]) => {
     if (!project) return; const type = placementType ?? project.deviceTypes[0]; if (!type) return;
     if (type.family === 'transition' && !transitionToFloorId) { setPendingTransition({ position, wallId }); return; }
     const activeFloor = project.floors.find((item) => item.id === activeFloorId)!; const requestedWall = wallId ? project.walls.find((item) => item.id === wallId) : undefined; const isContainer = type.serviceCategory === 'storage';
     const isDoor = type.id === 'door-opening'; const isTransition = type.family === 'transition'; const isOpening = isDoor || type.id === 'window-opening';
-    const requiresWall = !isContainer && (type.defaultAssociation === 'wall' || isOpening);
+    const isColumn = type.id === 'column' || type.id === 'chimney';
+    const base=polygonPoints?columnBase(polygonPoints):undefined;
+    const requiresWall = !isColumn && !isContainer && (type.defaultAssociation === 'wall' || isOpening);
     const footprintWall = requiresWall && !requestedWall
       ? wallAtPlanPoint(project.walls.filter((item) => item.floorId === activeFloor.id && !item.hidden), position)
       : undefined;
-    const wall = isContainer ? undefined : requestedWall ?? footprintWall;
+    const wall = isContainer || isColumn ? undefined : requestedWall ?? footprintWall;
     if (requiresWall && !wall) { setNotice(`${type.name} is wall-associated. Click the exact wall where it must be placed.`); return; }
     if (wall && wall.floorId !== activeFloor.id) { setNotice('Switch to that floor before placing an object on its wall.'); return; }
     const floor = wall ? project.floors.find((item) => item.id === wall.floorId)! : activeFloor;
     const room = project.rooms.find((item) => item.floorId === floor.id && pointInPolygon({ x: position.x, z: position.z }, item.boundary));
     if (isOpening && !wall) { setNotice('Door and window openings must be placed on a wall.'); return; }
     const targetFloor = transitionToFloorId ? project.floors.find((item) => item.id === transitionToFloorId) : undefined;
-    const associationType = isContainer ? 'floor' : isOpening ? 'wall' : type.defaultAssociation;
-    const defaultY = associationType === 'ceiling' ? floor.ceilingHeightMm - type.defaultDimensions.height / 2 : type.id === 'window-opening' ? 1700 : type.defaultDimensions.height / 2;
+    const associationType = isContainer || isColumn ? 'floor' : isOpening ? 'wall' : type.defaultAssociation;
+    const columnHeight = isColumn ? activeFloor.ceilingHeightMm : type.defaultDimensions.height;
+    const mountedHalfHeight=deviceVerticalHalfExtentMm(type.defaultDimensions,mountingRotation(type.defaultBackFace,associationType));
+    const defaultY = associationType === 'ceiling' ? floor.ceilingHeightMm - mountedHalfHeight : type.id === 'window-opening' ? 1700 : isColumn?columnHeight/2:mountedHalfHeight;
     const lowerFloor = targetFloor && targetFloor.elevationMm < floor.elevationMm ? targetFloor : floor;
     const upperFloor = targetFloor && targetFloor.elevationMm > floor.elevationMm ? targetFloor : floor;
     const lowerCeilingAbs = lowerFloor.elevationMm + lowerFloor.ceilingHeightMm;
@@ -354,18 +419,25 @@ export default function App() {
     })();
     const placedLocal = attachedWall ? worldToWallLocal(attachedWall, placedPosition) : undefined;
     const fallbackPorts = isTransition ? [{ name: floor.name, portType: 'vertical transition', direction: 'bidirectional' as const, serviceCategory: 'custom' as const, connectorType: 'floor sleeve', notes: '', position: { x: 0, y: boundaryForFloor(floor) - transitionCenterAbs, z: 0 }, face: (floor.id === lowerFloor.id ? 'bottom' : 'top') as 'bottom' | 'top', required: false }, { name: targetFloor?.name ?? 'Adjacent floor', portType: 'vertical transition', direction: 'bidirectional' as const, serviceCategory: 'custom' as const, connectorType: 'floor sleeve', notes: '', position: { x: 0, y: targetFloor ? boundaryForFloor(targetFloor) - transitionCenterAbs : 0, z: 0 }, face: (targetFloor?.id === lowerFloor.id ? 'bottom' : 'top') as 'bottom' | 'top', required: false }] : [];
-    const deviceId = crypto.randomUUID(); const rackSystem = type.id === 'rack' ? createDefaultRackSystem(deviceId) : undefined;
+    const deviceId = crypto.randomUUID(); const rackSystem = type.id === 'rack' ? createRackSystemFromConfiguration(type.defaultRackConfiguration ?? createDefaultRackConfiguration(), deviceId) : undefined;
     const device: Device = {
       id: deviceId, typeId: type.id, name: `${type.name} ${project.devices.filter((item) => item.typeId === type.id).length + 1}`, categoryId: type.categoryId,
       serviceCategory: type.serviceCategory, manufacturer: '', model: '', description: '', roomId: room?.id, floorId: floor.id, wallId: attachedWall?.id,
-      associationType, position: placedPosition, heightFromFloorMm: placedPosition.y, rotationDeg: mountingRotation(type.defaultBackFace, associationType, attachedWall, wallSide), dimensions: isTransition ? { ...type.defaultDimensions, height: transitionHeight } : { ...type.defaultDimensions },
+      associationType, position: placedPosition, heightFromFloorMm: placedPosition.y, rotationDeg: isColumn ? {x:0,y:0,z:0} : mountingRotation(type.defaultBackFace, associationType, attachedWall, wallSide), dimensions: isTransition ? { ...type.defaultDimensions, height: transitionHeight } : { ...type.defaultDimensions,...(isColumn?{height:columnHeight}:{}),...(base?{width:base.width,depth:base.depth}:{}) },
       distanceAlongWallMm: placedLocal?.distanceAlongMm, depthInsideWallMm: isOpening ? 0 : placedLocal?.depthMm, wallSide: attachedWall ? wallSide : undefined, mounting: attachedWall && isOpening ? 'recessed' : 'surface',
       backFace: type.defaultBackFace, accessibleFloorIds: isTransition ? [floor.id, targetFloor!.id] : undefined, transitionToFloorId: targetFloor?.id,
-      powerRequirements: '', networkRequirements: '', notes: '', installationStatus: 'planned', ports: [...(type.defaultPorts.length ? type.defaultPorts : fallbackPorts).map((port) => ({ ...structuredClone(port), id: crypto.randomUUID(), deviceId })), ...(rackSystem?.externalPorts ?? [])], rackConfiguration: rackSystem?.configuration, customProperties: isContainer ? [{ key: type.id === 'solar-battery-storage' ? 'Capacity (kWh)' : 'Capacity (L)', value: '' }] : type.id === 'column' ? [{ key: 'Shape', value: type.shape }] : [], colorSource: 'projectConvention', showLabel: false, locked: false, hidden: false
+      powerRequirements: '', networkRequirements: '', notes: '', installationStatus: 'planned', ports: [...(type.defaultPorts.length ? type.defaultPorts : fallbackPorts).map((port) => ({ ...structuredClone(port), id: crypto.randomUUID(), deviceId })), ...(rackSystem?.externalPorts ?? [])], rackConfiguration: rackSystem?.configuration, customProperties: isContainer ? [{ key: type.id === 'solar-battery-storage' ? 'Capacity (kWh)' : 'Capacity (L)', value: '' }] : type.id === 'column' ? [{ key: 'Shape', value: base ? 'polygon' : type.polygonSides ? 'polygon' : type.shape }, ...(type.polygonSides ? [{key:'Polygon sides',value:String(type.polygonSides)}] : [])] : [], colorSource: 'projectConvention', showLabel: false, locked: false, hidden: false
     };
+    if(isOpening && projection==='orthographic')setOpeningWidthId(device.id);
+    if(base)device.customProperties.push({key:'Column footprint',value:JSON.stringify(base.normalized)});
     device.ports = device.ports.map((port) => ({ ...port, deviceId: device.id }));
     if (rackSystem) device.ports = synchronizeRackExternalPorts(device, rackSystem.configuration);
     device.dimensions = dimensionsForDevicePorts(device, type, device.ports);
+    if(!isTransition&&!isOpening&&!isColumn){
+      if(attachedWall){device.position=wallMountedPosition(attachedWall,device.position,device.dimensions,device.backFace,wallSide);const local=worldToWallLocal(attachedWall,device.position);device.distanceAlongWallMm=local.distanceAlongMm;device.depthInsideWallMm=local.depthMm;}
+      else if(associationType==='floor'||associationType==='ceiling'){const half=deviceVerticalHalfExtentMm(device.dimensions,device.rotationDeg);device.position={...device.position,y:associationType==='floor'?half:(room?.ceilingHeightMm??floor.ceilingHeightMm)-half};}
+      device.heightFromFloorMm=device.position.y;
+    }
     commit((current) => ({ ...current, devices: [...current.devices, device] })); setSelection({ type: 'device', ids: [device.id] }); setNotice(`${device.name} placed${wall ? ` in ${wall.name}` : ''}.`);
   };
   const createRoute = (draftPoints: Vec3[], wallIds: string[] = [], initialSourceDeviceId?: string, initialDestinationDeviceId?: string, initialSourcePortId?: string, initialDestinationPortId?: string): boolean => {
@@ -409,7 +481,8 @@ export default function App() {
     const candidate = resolveRouteConflicts(route, project.preferences.avoidRouteOverlaps ? existingRoutes : [], project.preferences.routeOverlapPriorities, project.preferences.routeSeparationMm, project.preferences.routeDiameterMm, 10, project.walls, project.preferences.routeBendRadiusMm, routeSurfaceBounds(project.floors, activeFloorId), project.preferences.routeTurnPenaltyMm, floorDevices);
     const resolved = routePointsKeepDeviceClearance(candidate.route.points, floorDevices, endpointDeviceIds, 100) ? candidate : { route, remainingConflicts: candidate.remainingConflicts };
     const confinedRoute = confineRouteToAssociatedWalls(resolved.route, project.walls, 300, routeEndpointShellCrossing(resolved.route, project.devices));
-    const finalRoute = normalizeConcealedRouteSurfaces({ ...project, routes: [confinedRoute] }, [confinedRoute])[0] ?? confinedRoute;
+    const normalizedRoute = normalizeConcealedRouteSurfaces({ ...project, routes: [confinedRoute] }, [confinedRoute])[0] ?? confinedRoute;
+    const finalRoute = enforceRackCableExitRoute(normalizedRoute, project.devices);
     commit((current) => {
       const stacked = stackFloorRoutes([...current.routes, finalRoute], activeFloorId, current.preferences.floorRouteOffsetMm, current.preferences.routeVerticalOrder, current.preferences.routeSeparationMm);
       let routes = stacked;
@@ -419,7 +492,8 @@ export default function App() {
           const others = stacked.filter((item) => item.id !== inserted.id && item.floorId === inserted.floorId);
           const conflictResolved = resolveRouteConflicts(inserted, others, current.preferences.routeOverlapPriorities, current.preferences.routeSeparationMm, current.preferences.routeDiameterMm, 10, current.walls, current.preferences.routeBendRadiusMm, routeSurfaceBounds(current.floors, inserted.floorId), current.preferences.routeTurnPenaltyMm, current.devices.filter((device) => device.floorId === inserted.floorId)).route;
           const confined = confineRouteToAssociatedWalls(conflictResolved, current.walls, 300, routeEndpointShellCrossing(conflictResolved, current.devices));
-          const normalized = normalizeConcealedRouteSurfaces({ ...current, routes: [confined] }, [confined])[0] ?? confined;
+          const normalizedBase = normalizeConcealedRouteSurfaces({ ...current, routes: [confined] }, [confined])[0] ?? confined;
+          const normalized = enforceRackCableExitRoute(normalizedBase, current.devices);
           routes = stacked.map((item) => item.id === normalized.id ? normalized : item);
         }
       }
@@ -505,9 +579,26 @@ export default function App() {
       const input = event.target instanceof HTMLInputElement ? event.target : undefined;
       const editing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || !!input && !['checkbox', 'radio', 'button'].includes(input.type);
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void saveNow(); return; }
-      if (editing) return;
+      if (floorCopySelection) { if(event.key==='Escape')setFloorCopySelection(null); return; }
+      if (pendingRoom) { if(event.key==='Escape')setPendingRoom(null); return; }
+      if (page === 'light' && event.key === 'Escape') {
+        event.preventDefault();
+        if (diagnosticsOpen) setDiagnosticsOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (levelManagerOpen) setLevelManagerOpen(false);
+        else { setPage('editor'); setSelection(null); setShowAllFloors(false); }
+        return;
+      }
+      if (editing || page === 'light') return;
       if (event.key.toLowerCase() === 'x') { setViewMode((current) => current === 'xray' ? 'normal' : 'xray'); return; }
       if (page !== 'editor' || workspaceMode === 'view') return;
+      if (tool === 'select' && selection?.type === 'wall' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !(event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('[role="dialog"], [role="slider"], input, textarea, select')))) {
+        if (document.querySelector('[role="dialog"]')) return;
+        event.preventDefault();
+        const delta = { x: event.key === 'ArrowLeft' ? -5 : event.key === 'ArrowRight' ? 5 : 0, z: event.key === 'ArrowUp' ? -5 : event.key === 'ArrowDown' ? 5 : 0 };
+        commit((current) => { try { return nudgeWalls(current, selection.ids, delta); } catch (error) { setNotice(t(error instanceof Error ? error.message : 'Wall movement failed.')); return current; } });
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection(); }
@@ -518,11 +609,11 @@ export default function App() {
       else if (event.key.toLowerCase() === 's') chooseTool('select'); else if (event.key.toLowerCase() === 'w') chooseTool('wall'); else if (event.key.toLowerCase() === 'r') chooseTool('room'); else if (event.key.toLowerCase() === 't') chooseTool('structure'); else if (event.key.toLowerCase() === 'd') chooseTool('device'); else if (event.key.toLowerCase() === 'c') chooseTool('container'); else if (event.key.toLowerCase() === 'm') chooseTool('measure'); else if (event.key.toLowerCase() === 'e') chooseTool('route');
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [chooseTool, deleteSelection, duplicateObjects, duplicateSelection, page, redo, saveNow, selection, tool, undo, workspaceMode]);
+  }, [chooseTool, commit, deleteSelection, diagnosticsOpen, duplicateObjects, duplicateSelection, floorCopySelection, pendingRoom, levelManagerOpen, page, redo, saveNow, selection, settingsOpen, t, tool, undo, workspaceMode]);
 
   const theme = (localStorage.getItem('casa-theme') as ThemeMode | null) ?? project?.preferences.theme ?? 'system';
   const [themeMode, setThemeMode] = useState<ThemeMode>(theme);
-  useEffect(() => { const media = matchMedia('(prefers-color-scheme: dark)'); const apply = () => { const next = themeMode === 'system' ? media.matches ? 'dark' : 'light' : themeMode; document.documentElement.dataset.theme = next; setResolvedTheme(next); }; apply(); media.addEventListener('change', apply); localStorage.setItem('casa-theme', themeMode); return () => media.removeEventListener('change', apply); }, [themeMode]);
+  useEffect(() => { const media = matchMedia('(prefers-color-scheme: dark)'); const apply = () => { const next = themeMode === 'system' ? media.matches ? 'dark' : 'light' : themeMode; document.documentElement.dataset.theme = next; applyAppPalette(appPalette); setResolvedTheme(next); }; apply(); media.addEventListener('change', apply); localStorage.setItem('casa-theme', themeMode); saveLocalAppPalette(appPalette); return () => media.removeEventListener('change', apply); }, [appPalette, themeMode]);
   const changeTheme = (mode: ThemeMode) => { setThemeMode(mode); commit((current) => ({ ...current, preferences: { ...current.preferences, theme: mode } })); };
 
   const addFloor = () => {
@@ -576,13 +667,54 @@ export default function App() {
   const removeMarkerPhoto = async (markerId: string, photo: ProjectPhoto) => { if (!project) return; try { await api.deletePhoto(project.id, photo.storedFileName); } catch { /* The metadata removal still prevents a broken project reference. */ } commit((current) => ({ ...current, photoMarkers: current.photoMarkers.map((marker) => marker.id === markerId ? { ...marker, photos: marker.photos.filter((item) => item.id !== photo.id) } : marker) })); };
   const deletePhotoMarker = async (id: string) => { if (!project) return; const marker = project.photoMarkers.find((item) => item.id === id); if (!marker || !window.confirm(t('Delete this photo point and its local pictures?'))) return; await Promise.all(marker.photos.map((photo) => api.deletePhoto(project.id, photo.storedFileName).catch(() => undefined))); commit((current) => ({ ...current, photoMarkers: current.photoMarkers.filter((item) => item.id !== id) })); setOpenPhotoMarkerId(undefined); };
   const photoCounts = useMemo(() => project ? Object.fromEntries(PHOTO_CATEGORIES.map((category) => [category.id, project.photoMarkers.filter((marker) => marker.category === category.id).length])) as Partial<Record<PhotoCategory, number>> : {}, [project]);
-  const changePage = (next: 'editor' | 'overview' | 'light') => { setPage(next); setPhotoPlacementActive(false); setPendingPhotoPosition(undefined); if (next === 'light') { setSelection(null); setIsolatedRoomId(undefined); setShowAllFloors(false); } };
+  const changePage = (next: 'editor' | 'overview' | 'light') => { setPage(next); setPhotoPlacementActive(false); setPendingPhotoPosition(undefined); if (next === 'light') { setSelection(null); setIsolatedRoomId(undefined); setShowAllFloors(false); } else if (page === 'light') { setSelection(null); setShowAllFloors(false); } };
   const toolbarViewMode: ViewMode = page === 'light' ? 'xray' : viewMode;
   const changeToolbarViewMode = (mode: ViewMode) => { if (page !== 'light') setViewMode(mode); };
-  const exportBackup = () => { if (!project) return; const blob = new Blob([serializeProject(project)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${project.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'house-project'}-backup.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
-  const importBackup = async (file: File) => { try { const backup = JSON.parse(await file.text()); const loaded = upgradeProject(await api.importBackup(backup)); setHistory(createHistory(loaded)); setActiveFloorId(startingFloorId(loaded)); setProjectManager(false); setNotice('Project backup imported and validated.'); } catch (error) { setNotice(error instanceof Error ? error.message : 'Backup import failed.'); } };
+  const exportBackup = async (id: string) => {
+    try {
+      const backup = await api.getProjectBackup(id); const name = backup.project.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'house-project';
+      const archive = new JSZip(); archive.file('project.json', JSON.stringify(backup, null, 2));
+      for (const photo of backupPhotos(backup)) archive.file(`assets/photos/${photo.storedFileName}`, await api.getPhotoFile(backup.project.id, photo.storedFileName));
+      downloadBlob(await archive.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }), `${name}-backup.zip`); setNotice(t('Project backup exported.'));
+    } catch (error) { setNotice(error instanceof Error ? error.message : t('Backup export failed.')); }
+  };
+  const importBackup = async (file: File) => {
+    let importedId: string | undefined;
+    try {
+      const zipped = file.name.toLocaleLowerCase().endsWith('.zip'); const archive = zipped ? await JSZip.loadAsync(file) : undefined;
+      const manifest = archive?.file('project.json');
+      if (archive && !manifest) throw new Error(t('The backup archive does not contain project.json.'));
+      const backup = JSON.parse(archive ? await manifest!.async('text') : await file.text()) as ProjectBackup;
+      const sourcePhotos = backupPhotos(backup);
+      if (!archive && sourcePhotos.length) throw new Error(t('This JSON backup references photos. Use the ZIP backup so the image files are included.'));
+      if (archive) for (const photo of sourcePhotos) if (!archive.file(`assets/photos/${photo.storedFileName}`)) throw new Error(t('The backup archive is missing one or more project photos.'));
+      const loaded = upgradeProject(await api.importBackup(backup)); importedId = loaded.id;
+      const targetPhotos = loaded.photoMarkers.flatMap((marker) => marker.photos);
+      if (sourcePhotos.length !== targetPhotos.length) throw new Error(t('The restored photo metadata does not match the backup.'));
+      if (archive) for (let index = 0; index < sourcePhotos.length; index += 1) {
+        const source = sourcePhotos[index]; const bytes = await archive.file(`assets/photos/${source.storedFileName}`)!.async('uint8array');
+        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        await api.restorePhotoFile(loaded.id, targetPhotos[index].storedFileName, await blobToDataUrl(new Blob([buffer], { type: source.mimeType })));
+      }
+      setHistory(createHistory(loaded)); setActiveFloorId(startingFloorId(loaded)); setSelection(null); setLastSavedAt(loaded.updatedAt); setSaveState('saved'); setSaveErrorMessage(undefined); await refreshProjects(); setProjectManager(false); setNotice(t('Project backup imported and validated.'));
+    } catch (error) {
+      if (importedId) await api.deleteProject(importedId).catch(() => undefined);
+      setNotice(error instanceof Error ? error.message : t('Backup import failed.'));
+    }
+  };
   const refreshProjects = async () => setProjectList(await api.listProjects());
   const openManager = () => { void refreshProjects(); setProjectManager(true); };
+  const activateProject = (loaded: ProjectSnapshot) => { const upgraded = upgradeProject(loaded); setHistory(createHistory(upgraded)); setActiveFloorId(startingFloorId(upgraded)); setSelection(null); setIsolatedRoomId(undefined); setShowAllFloors(false); setLastSavedAt(upgraded.updatedAt); setSaveState('saved'); setSaveErrorMessage(undefined); };
+  const openManagedProject = async (id: string) => { activateProject(await api.getProject(id)); setProjectManager(false); };
+  const createManagedProject = async (title: string, description: string) => { const created = await api.saveProject({ ...createDefaultProject(title.trim() || 'Untitled house project'), description: description.trim() }); activateProject(created); await refreshProjects(); setProjectManager(false); setNotice(t('Local project created.')); };
+  const updateManagedProject = async (id: string, title: string, description: string) => {
+    const source = project?.id === id ? project : upgradeProject(await api.getProject(id)); if (!source) return;
+    const saved = upgradeProject(await api.saveProject({ ...source, title: title.trim() || source.title, description: description.trim(), updatedAt: new Date().toISOString() }));
+    if (project?.id === id) { setHistory((state) => state ? { ...state, present: saved } : state); setLastSavedAt(saved.updatedAt); setSaveState('saved'); setSaveErrorMessage(undefined); }
+    await refreshProjects(); setNotice(t('Project details updated.'));
+  };
+  const duplicateManagedProject = async (id: string) => { await api.duplicateProject(id); await refreshProjects(); setNotice(t('Project duplicated.')); };
+  const deleteManagedProject = async (id: string) => { if (id === project?.id) { setNotice(t('Open another project before deleting the current one.')); return; } if (!window.confirm(t('Delete this local project? This cannot be undone.'))) return; await api.deleteProject(id); await refreshProjects(); setNotice(t('Project deleted.')); };
 
   const beginSnapshotCapture = () => {
     const canvas = viewportRef.current?.querySelector('canvas'); const longestSide = Math.max(canvas?.clientWidth ?? 0, canvas?.clientHeight ?? 0, 1);
@@ -615,13 +747,13 @@ export default function App() {
   };
   const startIntersectionReview = (intersectionId?: string) => {
     if (!routeIntersections.length) { setNotice('No route conflicts are available to review.'); return; } const index = Math.max(0, intersectionId ? routeIntersections.findIndex((item) => item.id === intersectionId) : 0); const item = routeIntersections[index];
-    setSettingsOpen(false); setLayoutReview(undefined); setConflictReview({ items: routeIntersections, index, solution: false }); focusIntersection(item, false);
+    setDiagnosticsOpen(false); setLayoutReview(undefined); setConflictReview({ items: routeIntersections, index, solution: false }); focusIntersection(item, false);
   };
   const advanceIntersectionReview = () => {
-    if (!conflictReview) return; const nextIndex = conflictReview.index + 1; if (nextIndex >= conflictReview.items.length) { setConflictReview(undefined); setSelection(null); setSettingsOpen(true); return; }
+    if (!conflictReview) return; const nextIndex = conflictReview.index + 1; if (nextIndex >= conflictReview.items.length) { setConflictReview(undefined); setSelection(null); setDiagnosticsOpen(true); return; }
     const next = conflictReview.items[nextIndex]; setConflictReview({ ...conflictReview, index: nextIndex, solution: false }); focusIntersection(next, false);
   };
-  const closeIntersectionReview = () => { setConflictReview(undefined); setSelection(null); setSettingsOpen(true); };
+  const closeIntersectionReview = () => { setConflictReview(undefined); setSelection(null); setDiagnosticsOpen(true); };
   const focusRouteLayout = (item: RouteLayoutIssue, solution: boolean) => {
     const floor = project?.floors.find((candidate) => candidate.id === item.floorId); if (!floor) return;
     setPage('editor'); setActiveFloorId(floor.id); setShowAllFloors(false); setIsolatedRoomId(undefined); setViewMode('xray'); setSelection({ type: 'route', ids: item.affectedRouteIds });
@@ -631,16 +763,17 @@ export default function App() {
   const startRouteLayoutReview = (issueId?: string) => {
     if (!routeLayoutIssues.length) { setNotice(t('No coordinated route improvements are available.')); return; }
     const index = Math.max(0, issueId ? routeLayoutIssues.findIndex((item) => item.id === issueId) : 0); const item = routeLayoutIssues[index];
-    setSettingsOpen(false); setConflictReview(undefined); setLayoutReview({ items: routeLayoutIssues, index, solution: false }); focusRouteLayout(item, false);
+    setDiagnosticsOpen(false); setConflictReview(undefined); setLayoutReview({ items: routeLayoutIssues, index, solution: false }); focusRouteLayout(item, false);
   };
   const advanceRouteLayoutReview = () => {
     if (!layoutReview) return; const nextIndex = layoutReview.index + 1;
-    if (nextIndex >= layoutReview.items.length) { setLayoutReview(undefined); setSelection(null); setSettingsOpen(true); return; }
+    if (nextIndex >= layoutReview.items.length) { setLayoutReview(undefined); setSelection(null); setDiagnosticsOpen(true); return; }
     const next = layoutReview.items[nextIndex]; setLayoutReview({ ...layoutReview, index: nextIndex, solution: false }); focusRouteLayout(next, false);
   };
-  const closeRouteLayoutReview = () => { setLayoutReview(undefined); setSelection(null); setSettingsOpen(true); };
+  const closeRouteLayoutReview = () => { setLayoutReview(undefined); setSelection(null); setDiagnosticsOpen(true); };
 
   const selectedWallId = selection?.type === 'wall' && selection.ids.length === 1 ? selection.ids[0] : undefined;
+  const selectedRoomId = selection?.type === 'room' && selection.ids.length === 1 ? selection.ids[0] : undefined;
   const selectedRoomName = project?.rooms.find((room) => selection?.ids.includes(room.id))?.name ?? '—';
   const editorLeftCollapsed = workspaceMode === 'view' || leftSidebarCollapsed;
   const editorRightCollapsed = workspaceMode === 'view' || !selection || propertiesPanelCollapsed;
@@ -652,17 +785,33 @@ export default function App() {
   const lastEditLabel = Number.isNaN(lastEditDate.getTime()) ? '—' : new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(lastEditDate);
   const focusLightingItem = (deviceId?: string, routeId?: string) => {
     const device = deviceId ? project.devices.find((item) => item.id === deviceId) : undefined; const route = routeId ? project.routes.find((item) => item.id === routeId) : undefined;
-    const targetFloorId = device?.accessibleFloorIds?.includes(activeFloorId) ? activeFloorId : device?.floorId ?? route?.floorId; if (targetFloorId) setActiveFloorId(targetFloorId);
+    const targetFloorId = device?.accessibleFloorIds?.includes(activeFloorId) ? activeFloorId : device?.floorId ?? route?.floorId; if (targetFloorId && !showAllFloors) setActiveFloorId(targetFloorId);
     if (device) setSelection({ type: 'device', ids: [device.id] }); else if (route) setSelection({ type: 'route', ids: [route.id] });
     setViewCommand({ command: 'fit-selection', nonce: Date.now() });
   };
+  const focusDiagnosticDevice = (deviceId: string) => {
+    const device = project.devices.find((item) => item.id === deviceId); if (!device) return;
+    setDiagnosticsOpen(false); setPage('editor'); setActiveFloorId(device.floorId); setShowAllFloors(false); setViewMode('xray'); setSelection({ type: 'device', ids: [device.id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() });
+  };
+  const focusDiagnosticRoute = (routeId: string) => {
+    const route = project.routes.find((item) => item.id === routeId); if (!route) return;
+    setDiagnosticsOpen(false); setPage('editor'); setActiveFloorId(route.floorId); setShowAllFloors(false); setViewMode('xray'); setSelection({ type: 'route', ids: [route.id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() });
+  };
 
   return <div className="app-shell">
-    <TopToolbar project={project} appIconUrl={appIconUrl} page={page} onPage={changePage} onOpenSettings={() => setSettingsOpen(true)} saveState={saveState} viewMode={toolbarViewMode} projection={projection} theme={themeMode} workspaceMode={workspaceMode} onWorkspaceMode={changeWorkspaceMode} canUndo={workspaceMode === 'edit' && history.past.length > 0} canRedo={workspaceMode === 'edit' && history.future.length > 0}
+    <TopToolbar project={project} appIconUrl={appIconUrl} page={page} onPage={changePage} onOpenDiagnostics={() => setDiagnosticsOpen(true)} onOpenSettings={() => setSettingsOpen(true)} saveState={saveState} lastSavedAt={lastSavedAt} saveErrorMessage={saveErrorMessage} viewMode={toolbarViewMode} projection={projection} theme={themeMode} workspaceMode={workspaceMode} onWorkspaceMode={changeWorkspaceMode} canUndo={workspaceMode === 'edit' && history.past.length > 0} canRedo={workspaceMode === 'edit' && history.future.length > 0}
       onSave={() => void saveNow()} onUndo={undo} onRedo={redo} onViewMode={changeToolbarViewMode} onToggle2D={() => { const enable = projection !== 'orthographic'; setPendingProjectionView(enable ? 'top' : 'iso'); setProjection(enable ? 'orthographic' : 'perspective'); }} onView={(command) => setViewCommand({ command, nonce: Date.now() })}
-      onTheme={changeTheme} onOpenProjectManager={openManager} onExportBackup={exportBackup} onImportBackup={() => importInput.current?.click()}
-      onOpenElevation={() => selectedWallId ? setElevation({ open: true, batch: false }) : setNotice('Select one wall before opening its wall scheme.')} onBatchExport={() => setElevation({ open: true, batch: true })} />
-    {page === 'overview' ? <OverviewPage project={project} onAddRoomCategory={addRoomCategory} onEditRoomCategory={editRoomCategory} onDeleteRoomCategory={deleteRoomCategory} /> : page === 'light' && lightingAnalysis ? <div className="workspace-grid lighting-workspace"><LightingSidebar floors={project.floors} activeFloorId={activeFloorId} onActiveFloor={(id) => { setActiveFloorId(id); setSelection(null); }} onManageFloors={() => setLevelManagerOpen(true)} /><main className="viewport-column lighting-viewport" onContextMenu={(event) => event.preventDefault()}><HouseViewport project={project} activeFloorId={activeFloorId} selection={selection} tool="select" viewMode="xray" visibleServices={new Set(project.categories.map((category) => category.serviceCategory))} projection={projection} viewCommand={viewCommand} showAllFloors={false} showAdjacentBlueprint={false} cancelToken={cancelToken} sceneTheme={resolvedTheme} lightingMode visibleDeviceIds={lightingDeviceIds} visibleRouteIds={lightingRouteIds} blinkingDeviceIds={blinkingLightingSwitchIds} suppressRouteMotion routeKind="cable" routeService="lighting" onSelect={(next) => { if (!next) { setSelection(null); return; } if (next.type === 'device' && lightingAnalysis.lightIds.includes(next.ids[0])) setSelection(next); }} onCreateWall={() => undefined} onCreateRoom={() => undefined} onCreateStaircase={() => undefined} onPlaceDevice={() => undefined} onCreateRoute={() => false} onCreateRouteJunction={() => undefined} onCreateMeasurement={() => undefined} onAddDevicePort={() => undefined} onReassignRoutePort={() => undefined} onStatus={setStatus} onNotice={setNotice} onNorth={() => setViewCommand({ command: 'front', nonce: Date.now() })} /></main><LightingPanel project={project} activeFloorId={activeFloorId} analysis={lightingAnalysis} selectedLightId={selectedLightId} onSelectLight={(id) => { setSelection({ type: 'device', ids: [id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() }); }} onLocateIssue={focusLightingItem} /></div> : <div className={`workspace-grid editor-workspace${editorLeftCollapsed ? ' left-panel-collapsed' : ''}${editorRightCollapsed ? ' right-panel-collapsed' : ''}`}>{!editorLeftCollapsed && <LeftSidebar project={project} activeFloorId={activeFloorId} tool={tool} selection={selection} placementType={placementType} routeKind={routeKind} routeService={routeService} visibleServices={visibleServices}
+      onTheme={changeTheme} onOpenProjectManager={openManager}
+      onOpenElevation={() => selectedWallId ? setElevation({ open: true, batch: false, sheetType: 'wall' }) : setNotice('Select one wall before opening its wall scheme.')} onBatchExport={() => setElevation({ open: true, batch: true, sheetType: 'wall' })} />
+    {page === 'overview' ? <OverviewPage project={project} onAddRoomCategory={addRoomCategory} onEditRoomCategory={editRoomCategory} onDeleteRoomCategory={deleteRoomCategory} /> : page === 'light' && lightingAnalysis ? <div className="workspace-grid lighting-workspace">
+      {!lightingLeftCollapsed && <LightingSidebar floors={project.floors} activeFloorId={activeFloorId} showAllFloors={showAllFloors} onActiveFloor={(id) => { setActiveFloorId(id); setSelection(null); }} onShowAllFloors={(show) => { setShowAllFloors(show); setSelection(null); if (show) setViewCommand({ command: 'fit-house', nonce: Date.now() }); }} onManageFloors={() => setLevelManagerOpen(true)} />}
+      <main className="viewport-column lighting-viewport" onContextMenu={(event) => event.preventDefault()}>
+        <HouseViewport project={project} activeFloorId={activeFloorId} selection={selection} tool="select" viewMode="xray" visibleServices={new Set(project.categories.map((category) => category.serviceCategory))} projection={projection} viewCommand={viewCommand} showAllFloors={showAllFloors} showAdjacentBlueprint={false} cancelToken={cancelToken} sceneTheme={resolvedTheme} lightingMode visibleDeviceIds={lightingDeviceIds} visibleRouteIds={lightingRouteIds} blinkingDeviceIds={blinkingLightingSwitchIds} suppressRouteMotion routeKind="cable" routeService="lighting" onSelect={(next) => { if (!next) { setSelection(null); return; } if (next.type === 'device' && lightingAnalysis.lightIds.includes(next.ids[0])) setSelection(next); }} onCreateWall={() => undefined} onCreateRoom={() => undefined} onCreateStaircase={() => undefined} onPlaceDevice={() => undefined} onCreateRoute={() => false} onCreateRouteJunction={() => undefined} onCreateMeasurement={() => undefined} onAddDevicePort={() => undefined} onReassignRoutePort={() => undefined} onStatus={setStatus} onNotice={setNotice} onNorth={() => setViewCommand({ command: 'front', nonce: Date.now() })} />
+        <button className={`workspace-panel-toggle left-panel-toggle${lightingLeftCollapsed ? '' : ' panel-open'}`} title={t(lightingLeftCollapsed ? 'Show level sidebar' : 'Collapse level sidebar')} aria-label={t(lightingLeftCollapsed ? 'Show level sidebar' : 'Collapse level sidebar')} onClick={() => setLightingLeftCollapsed((current) => !current)}>{lightingLeftCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button>
+        <button className={`workspace-panel-toggle properties-panel-toggle${lightingRightCollapsed ? '' : ' panel-open'}`} title={t(lightingRightCollapsed ? 'Show lighting panel' : 'Collapse lighting panel')} aria-label={t(lightingRightCollapsed ? 'Show lighting panel' : 'Collapse lighting panel')} onClick={() => setLightingRightCollapsed((current) => !current)}>{lightingRightCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}</button>
+      </main>
+      {!lightingRightCollapsed && <LightingPanel project={project} activeFloorId={activeFloorId} showAllFloors={showAllFloors} analysis={lightingAnalysis} selectedLightId={selectedLightId} onSelectLight={(id) => { setSelection({ type: 'device', ids: [id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() }); }} onLocateIssue={focusLightingItem} onReturnToEditor={() => changePage('editor')} />}
+    </div> : <div className={`workspace-grid editor-workspace${editorLeftCollapsed ? ' left-panel-collapsed' : ''}${editorRightCollapsed ? ' right-panel-collapsed' : ''}`}>{!editorLeftCollapsed && <LeftSidebar project={project} activeFloorId={activeFloorId} tool={tool} selection={selection} placementType={placementType} routeKind={routeKind} routeService={routeService} visibleServices={visibleServices}
       onActiveFloor={(id) => { setActiveFloorId(id); setShowAllFloors(false); setSelection(null); setIsolatedRoomId(undefined); }} onTool={chooseTool} onPlacementType={choosePlacementType} onRouteKind={changeRouteKind} onRouteService={setRouteService}
       onUpdateFloor={(id, patch) => commit((current) => ({ ...current, floors: current.floors.map((floor) => floor.id === id ? { ...floor, ...patch } : floor) }))}
       onNewWallLayers={(layers) => commit((current) => { const preferences = { ...current.preferences, ...layers }; return { ...current, preferences: { ...preferences, newWallThicknessMm: preferences.newWallStructuralThicknessMm + preferences.newWallLiningLeftMm + preferences.newWallLiningRightMm } }; })}
@@ -671,32 +820,35 @@ export default function App() {
       visiblePhotoCategories={visiblePhotoCategories} photoCounts={photoCounts} photoPlacementActive={photoPlacementActive}
       onTogglePhotoCategory={(category) => setVisiblePhotoCategories((current) => { const next = new Set(current); next.has(category) ? next.delete(category) : next.add(category); return next; })}
       onSetAllPhotoCategories={(visible) => { setVisiblePhotoCategories(visible ? new Set(PHOTO_CATEGORIES.map((item) => item.id)) : new Set()); if (!visible) setPhotoPlacementActive(false); }} onPhotoPlacementActive={(active) => { if (active && !visiblePhotoCategories.size) setVisiblePhotoCategories(new Set(PHOTO_CATEGORIES.map((item) => item.id))); setPhotoPlacementActive(active); if (active) { setTool('select'); setSelection(null); } }}
-      onSelect={select} onManageFloors={() => setLevelManagerOpen(true)} onChooseFurniture={() => setFurnitureOpen(true)} onCreateCustomType={addCustomType} onCreateRoomFromWalls={createRoomFromWalls}
+      onSelect={select} onManageFloors={() => setLevelManagerOpen(true)} onCreateCustomType={addCustomType} onCreateRoomFromWalls={createRoomFromWalls}
       onAddRoomCategory={addRoomCategory} onEditRoomCategory={editRoomCategory} onDeleteRoomCategory={deleteRoomCategory} />}
       <main ref={viewportRef} className="viewport-column" onContextMenu={(event) => event.preventDefault()}>
         <HouseViewport project={viewportProject ?? project} activeFloorId={activeFloorId} selection={workspaceMode === 'edit' ? selection : null} isolatedRoomId={isolatedRoomId} conflictFocus={activeLayoutIssue ? { floorId: activeLayoutIssue.floorId, point: activeLayoutIssue.focusPoint, solution: !!layoutReview?.solution, label: t('Coordinated route layout') } : activeConflict ? { floorId: project.routes.find((route) => route.id === activeConflict.routeAId)?.floorId ?? activeFloorId, point: activeConflict.point, solution: !!conflictReview?.solution, label: t('Route conflict') } : undefined} tool={workspaceMode === 'edit' ? tool : 'select'} viewMode={viewMode} visibleServices={visibleServices} projection={projection} viewCommand={viewCommand} showAllFloors={showAllFloors} showAdjacentBlueprint={showAdjacentBlueprint} cancelToken={cancelToken} sceneTheme={snapshotPreparing ? 'light' : resolvedTheme} suppressSceneLabels={elevation.open || snapshotPreparing || !!snapshotSource} suppressRouteMotion={snapshotPreparing} snapshotMode={snapshotPreparing} snapshotPixelRatio={snapshotPixelRatio}
           showPhotoMarkers={visiblePhotoCategories.size > 0} photoPlacementActive={workspaceMode === 'edit' && photoPlacementActive} visiblePhotoCategories={visiblePhotoCategories} onPlacePhotoMarker={preparePhotoMarker} onOpenPhotoMarker={setOpenPhotoMarkerId}
-          placementType={placementType} routeKind={routeKind} routeService={routeService} onSelect={workspaceMode === 'edit' ? select : () => undefined} onCreateWall={createWall} onCreateRoom={createRoom} onCreateStaircase={createStaircase} onPlaceDevice={placeDevice} onCreateRoute={createRoute} onCreateRouteJunction={createRouteJunction} onCreateMeasurement={createMeasurement} onAddDevicePort={addDevicePort} onReassignRoutePort={reassignRoutePort} onStatus={setStatus} onNotice={setNotice} onNorth={() => setViewCommand({ command: 'front', nonce: Date.now() })} />
+          onCreateColumn={(points)=>{const base=columnBase(points);if(base)placeDevice({...base.center,y:0},undefined,undefined,undefined,points);else setNotice('The column base must be a non-crossing polygon.');}} placementType={placementType} routeKind={routeKind} routeService={routeService} onSelect={workspaceMode === 'edit' ? select : () => undefined} onCreateWall={createWall} onCreateRoom={createRoom} onCreateStaircase={createStaircase} onPlaceDevice={placeDevice} onCreateRoute={createRoute} onCreateRouteJunction={createRouteJunction} onCreateMeasurement={createMeasurement} onAddDevicePort={addDevicePort} onReassignRoutePort={reassignRoutePort} onStatus={setStatus} onNotice={setNotice} onNorth={() => setViewCommand({ command: 'front', nonce: Date.now() })} />
         {workspaceMode === 'edit' && <><button className={`workspace-panel-toggle left-panel-toggle${editorLeftCollapsed ? '' : ' panel-open'}`} title={t(editorLeftCollapsed ? 'Show creation sidebar' : 'Collapse creation sidebar')} aria-label={t(editorLeftCollapsed ? 'Show creation sidebar' : 'Collapse creation sidebar')} onClick={() => setLeftSidebarCollapsed((current) => !current)}>{editorLeftCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button><button data-tutorial="properties-toggle" className={`workspace-panel-toggle properties-panel-toggle${editorRightCollapsed ? '' : ' panel-open'}`} disabled={!selection} title={t(!selection ? 'Select an object to open Properties' : editorRightCollapsed ? 'Show Properties' : 'Collapse Properties')} aria-label={t(!selection ? 'Select an object to open Properties' : editorRightCollapsed ? 'Show Properties' : 'Collapse Properties')} onClick={() => selection && setPropertiesPanelCollapsed((current) => !current)}>{editorRightCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}</button></>}
         {workspaceMode === 'view' && <div className="view-mode-tools"><div className="view-mode-badge"><ScanEye size={14} /><span>{t('View mode')}</span></div><button className="view-mode-capture" disabled={snapshotPreparing} title={t('Capture current view')} onClick={beginSnapshotCapture}><Camera size={15} /><span>{t(snapshotPreparing ? 'Preparing image…' : 'Capture current view')}</span></button></div>}
         {conflictReview && activeConflict && proposedConflictRoute && <IntersectionModelReview index={conflictReview.index} count={conflictReview.items.length} item={activeConflict} solution={conflictReview.solution} clearanceMm={project.preferences.routeSeparationMm[proposedConflictRoute.serviceCategory] ?? 30} onToggleSolution={() => { const solution = !conflictReview.solution; setConflictReview({ ...conflictReview, solution }); focusIntersection(activeConflict, solution); }} onNext={advanceIntersectionReview} onApply={() => { commit((current) => ({ ...current, routes: current.routes.map((route) => route.id === proposedConflictRoute.id ? proposedConflictRoute : route) })); advanceIntersectionReview(); }} onClose={closeIntersectionReview} />}
         {layoutReview && activeLayoutIssue && <RouteLayoutModelReview index={layoutReview.index} count={layoutReview.items.length} item={activeLayoutIssue} solution={layoutReview.solution} onToggleSolution={() => { const solution = !layoutReview.solution; setLayoutReview({ ...layoutReview, solution }); focusRouteLayout(activeLayoutIssue, solution); }} onNext={advanceRouteLayoutReview} onApply={() => { const replacements = new Map(activeLayoutIssue.proposedRoutes.map((route) => [route.id, route])); commit((current) => ({ ...current, routes: current.routes.map((route) => replacements.get(route.id) ?? route) })); setNotice(t('Coordinated route layout applied.')); closeRouteLayoutReview(); }} onClose={closeRouteLayoutReview} />}
       </main>
-      {!editorRightCollapsed && <PropertiesPanel project={project} selection={selection} locked={selectedLocked} onSetLocked={setSelectionLocked} onUpdateWall={updateWall} onUpdateRoom={updateRoom} onUpdateDevice={updateDevice} onUpdateRoute={updateRoute} onUpdateMeasurement={updateMeasurement} onDelete={deleteSelection} onDuplicate={duplicateSelection} onOpenElevation={() => setElevation({ open: true, batch: false })} />}
+      {!editorRightCollapsed && <PropertiesPanel project={project} selection={selection} locked={selectedLocked} onSetLocked={setSelectionLocked} onUpdateWall={updateWall} onUpdateRoom={updateRoom} onUpdateDevice={updateDevice} onUpdateRoute={updateRoute} onUpdateMeasurement={updateMeasurement} onDelete={deleteSelection} onDuplicate={duplicateSelection} onCopyToFloors={()=>selection&&setFloorCopySelection(structuredClone(selection))} onOpenElevation={() => setElevation({ open: true, batch: false, sheetType: 'wall' })} onOpenRoomScheme={(sheetType) => selectedRoomId && setElevation({ open: true, batch: false, sheetType, roomId: selectedRoomId })} />}
     </div>}
-    <footer className="status-bar"><span>XYZ <strong>{(status.x / 1000).toFixed(2)}, {(status.z / 1000).toFixed(2)}, {(status.y / 1000).toFixed(2)} m</strong></span><span>{t('Tool')} <strong>{tool}</strong></span><span>{t('Room')} <strong>{selectedRoomName}</strong></span><span>{t('Grid')} <strong>{(project.preferences.gridSizeMm / 1000).toFixed(2)} m</strong></span><span>{t('Snapping')} <strong>{project.preferences.snapToGrid || project.preferences.snapToEndpoints ? 'ON' : 'OFF'}</strong></span><span className="status-notice">{notice}</span><span className="status-last-edit">{t('Last edit')} <strong>{lastEditLabel}</strong></span></footer>
-    {elevation.open && <ElevationDialog project={project} selectedWallId={selectedWallId} batch={elevation.batch} onClose={() => setElevation({ open: false, batch: false })} />}
+    <footer className="status-bar"><span>XYZ <strong>{(status.x / 1000).toFixed(2)}, {(status.z / 1000).toFixed(2)}, {(status.y / 1000).toFixed(2)} m</strong></span><span>{t('Tool')} <strong>{tool}</strong></span><span>{t('Room')} <strong>{selectedRoomName}</strong></span><span>{t('Grid')} <strong>{(project.preferences.gridSizeMm / 1000).toFixed(2)} m</strong></span><span>{t('Snapping')} <strong>{project.preferences.snapToGrid || project.preferences.snapToEndpoints ? 'ON' : 'OFF'}</strong></span><span className="status-notice">{notice}</span><span className="status-last-edit">{t('Last edit')} <strong>{lastEditLabel}</strong></span>{page === 'editor' && workspaceMode === 'edit' && <span className="status-tool-instruction">{t(toolInstruction(tool, routeKind))}</span>}</footer>
+    {pendingRoom&&<RoomCreateDialog suggestedName={`${t('Room')} ${project.rooms.length+1}`} areaMm2={polygonArea(pendingRoom.boundary)} categories={project.roomCategories} onCreate={confirmCreateRoom} onClose={()=>setPendingRoom(null)}/>}
+    {floorCopySelection && <FloorCopyDialog project={project} selection={floorCopySelection} onClose={()=>setFloorCopySelection(null)} onCopy={(ids,createChimneyRisers)=>{try {const result=copySelectionToFloors(project,floorCopySelection,ids,{createChimneyRisers});commit(()=>result.project);setFloorCopySelection(null);setNotice(t('Copied {count} objects to selected levels.',{count:result.copiedCount}));}catch(error){setNotice(t(error instanceof Error?error.message:'The selection cannot be copied.'));}}}/>}
+    {elevation.open && <ElevationDialog project={project} selectedWallId={selectedWallId} selectedRoomId={elevation.roomId} initialSheetType={elevation.sheetType} batch={elevation.batch} onClose={() => setElevation({ open: false, batch: false })} />}
     {snapshotSource && <ViewSnapshotDialog source={snapshotSource} projectName={project.title} floorName={showAllFloors ? t('Full house view') : project.floors.find((floor) => floor.id === activeFloorId)?.name ?? 'House'} northAngleRad={snapshotNorthAngleRad} onClose={() => setSnapshotSource(undefined)} />}
-    {settingsOpen && <SettingsDialog project={project} appIconUrl={appIconUrl} onApplicationIconFile={async (file) => { const next = await readLocalAppIcon(file); saveLocalAppIcon(next); setAppIconUrl(next); }} onResetApplicationIcon={() => setAppIconUrl(resetLocalAppIcon())} routeLayoutIssues={routeLayoutIssues} onChange={(patch) => commit((current) => { const next = { ...current, ...patch }; if (!patch.preferences) return next; return { ...next, routes: next.floors.reduce((routes, floor) => stackFloorRoutes(routes, floor.id, next.preferences.floorRouteOffsetMm, next.preferences.routeVerticalOrder, next.preferences.routeSeparationMm), next.routes) }; })} onReviewIntersections={startIntersectionReview} onReviewRouteLayout={startRouteLayoutReview} onFocusDevice={(deviceId) => { const device = project.devices.find((item) => item.id === deviceId); if (!device) return; setSettingsOpen(false); setPage('editor'); setActiveFloorId(device.floorId); setShowAllFloors(false); setViewMode('xray'); setSelection({ type: 'device', ids: [device.id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() }); }} onFocusRoute={(routeId) => { const route = project.routes.find((item) => item.id === routeId); if (!route) return; setSettingsOpen(false); setPage('editor'); setActiveFloorId(route.floorId); setShowAllFloors(false); setViewMode('xray'); setSelection({ type: 'route', ids: [route.id] }); setViewCommand({ command: 'fit-selection', nonce: Date.now() }); }} onClose={() => setSettingsOpen(false)} />}
-    {levelManagerOpen && <LevelManagerDialog floors={project.floors} activeFloorId={activeFloorId} showAdjacentBlueprint={showAdjacentBlueprint} onShowAdjacentBlueprint={setShowAdjacentBlueprint} onActiveFloor={(id) => { setActiveFloorId(id); setSelection(null); setIsolatedRoomId(undefined); }} onUpdate={(id, patch) => commit((current) => ({ ...current, floors: current.floors.map((floor) => floor.id === id ? { ...floor, ...patch } : floor) }))} onAdd={addFloor} onDelete={deleteFloor} onReorder={reorderFloor} onNotice={setNotice} onClose={() => setLevelManagerOpen(false)} />}
-    {furnitureOpen && <FurnitureDialog types={project.deviceTypes.filter((type) => type.family === 'furniture')} onClose={() => setFurnitureOpen(false)} onChoose={(type) => { setPlacementType(type); setTool('structure'); setFurnitureOpen(false); }} />}
+    {settingsOpen && <SettingsDialog project={project} appIconUrl={appIconUrl} appPalette={appPalette} onAppPalette={setAppPalette} onApplicationIconFile={async (file) => { const next = await readLocalAppIcon(file); saveLocalAppIcon(next); setAppIconUrl(next); }} onResetApplicationIcon={() => setAppIconUrl(resetLocalAppIcon())} onChange={(patch) => commit((current) => { const next = { ...current, ...patch }; if (!patch.preferences) return next; return { ...next, routes: next.floors.reduce((routes, floor) => stackFloorRoutes(routes, floor.id, next.preferences.floorRouteOffsetMm, next.preferences.routeVerticalOrder, next.preferences.routeSeparationMm), next.routes) }; })} onClose={() => setSettingsOpen(false)} />}
+    {diagnosticsOpen && lightingAnalysis && <DiagnosticsDialog project={project} lightingAnalysis={lightingAnalysis} routeLayoutIssues={routeLayoutIssues} onReviewIntersections={startIntersectionReview} onReviewRouteLayout={startRouteLayoutReview} onFocusDevice={focusDiagnosticDevice} onFocusRoute={focusDiagnosticRoute} onOpenLighting={() => { setDiagnosticsOpen(false); changePage('light'); }} onClose={() => setDiagnosticsOpen(false)} />}
+    {levelManagerOpen && <LevelManagerDialog floors={project.floors} activeFloorId={activeFloorId} showAdjacentBlueprint={showAdjacentBlueprint} onShowAdjacentBlueprint={setShowAdjacentBlueprint} onActiveFloor={(id) => { setActiveFloorId(id); setSelection(null); setIsolatedRoomId(undefined); }} onUpdate={(id, patch) => commit((current) => ({ ...current, floors: current.floors.map((floor) => floor.id === id ? { ...floor, ...patch } : floor) }))} onUpdateBlueprints={(updates)=>commit((current)=>({...current,floors:current.floors.map((floor)=>{const updated=updates.find((item)=>item.id===floor.id);return updated?{...floor,blueprint:updated.blueprint}:floor;})}))} onAdd={addFloor} onDelete={deleteFloor} onReorder={reorderFloor} onNotice={setNotice} onClose={() => setLevelManagerOpen(false)} />}
+    {openingWidthId && project.devices.find((device)=>device.id===openingWidthId) && <OpeningWidthDialog widthMm={project.devices.find((device)=>device.id===openingWidthId)!.dimensions.width} onConfirm={(width)=>{const device=project.devices.find((item)=>item.id===openingWidthId);if(device)updateDevice(device.id,{dimensions:{...device.dimensions,width}});setOpeningWidthId(undefined);}} />}
     {pendingTransition && <FloorTransitionDialog activeFloor={project.floors.find((floor) => floor.id === activeFloorId)!} floors={project.floors} onClose={() => setPendingTransition(undefined)} onChoose={(floorId) => { const placement = pendingTransition; setPendingTransition(undefined); placeDevice(placement.position, placement.wallId, undefined, floorId); }} />}
     {customTypeOpen && <CustomDeviceTypeDialog project={project} onClose={() => setCustomTypeOpen(false)} onCreate={(type) => { commit((current) => ({ ...current, deviceTypes: [...current.deviceTypes, type] })); setPlacementType(type); setCustomTypeOpen(false); }} />}
     {openPhotoMarkerId && project.photoMarkers.find((marker) => marker.id === openPhotoMarkerId) && <PhotoMarkerDialog projectId={project.id} marker={project.photoMarkers.find((marker) => marker.id === openPhotoMarkerId)!} onUpdate={(patch) => updatePhotoMarker(openPhotoMarkerId, patch)} onAddPhotos={(photos) => addMarkerPhotos(openPhotoMarkerId, photos)} onRemovePhoto={(photo) => void removeMarkerPhoto(openPhotoMarkerId, photo)} onDeleteMarker={() => void deletePhotoMarker(openPhotoMarkerId)} onClose={() => setOpenPhotoMarkerId(undefined)} onNotice={setNotice} />}
     {pendingPhotoPosition && <PhotoPointCreateDialog position={pendingPhotoPosition} initialCategory={photoCategory} suggestedName={`${t('Photo point')} ${project.photoMarkers.length + 1}`} onCreate={(values) => createPhotoMarker(pendingPhotoPosition, values)} onClose={() => setPendingPhotoPosition(undefined)} />}
-    {projectManager && <ProjectManager appIconUrl={appIconUrl} projects={projectList} activeId={project.id} onClose={() => setProjectManager(false)} onOpen={async (id) => { const loaded = upgradeProject(await api.getProject(id)); setHistory(createHistory(loaded)); setActiveFloorId(startingFloorId(loaded)); setSelection(null); setProjectManager(false); }} onNew={async () => { const title = window.prompt('New project name', 'New house project')?.trim(); if (!title) return; const created = await api.saveProject(createDefaultProject(title)); setHistory(createHistory(created)); setActiveFloorId(startingFloorId(created)); setSelection(null); setProjectManager(false); }} onDuplicate={async (id) => { await api.duplicateProject(id); await refreshProjects(); }} onDelete={async (id) => { if (id === project.id) return setNotice('Open another project before deleting the current one.'); if (confirm('Delete this local project and its dedicated workspace folder? This cannot be undone.')) { await api.deleteProject(id); await refreshProjects(); } }} />}
+    {projectManager && <ProjectManager appIconUrl={appIconUrl} projects={projectList} activeId={project.id} onClose={() => setProjectManager(false)} onOpen={openManagedProject} onNew={createManagedProject} onUpdate={updateManagedProject} onDuplicate={duplicateManagedProject} onExport={exportBackup} onImport={() => importInput.current?.click()} onDelete={deleteManagedProject} />}
     <ProjectTutorial projectId={project.id} />
-    <input ref={importInput} type="file" accept="application/json,.json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importBackup(file); event.target.value = ''; }} />
+    <input ref={importInput} type="file" accept="application/zip,.zip,application/json,.json" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importBackup(file); event.target.value = ''; }} />
   </div>;
 }
 
@@ -709,9 +861,38 @@ function RouteLayoutModelReview({ index, count, item, solution, onToggleSolution
   return <aside className="model-conflict-review route-layout-review" aria-label={t('Coordinated route layout review')}><header><span><strong>{t('Layout proposal')} {index + 1} / {count}</strong><small>{item.affectedRouteNames.join(' · ')}</small></span><button aria-label={t('Close route layout review')} onClick={onClose}>×</button></header><div className="model-conflict-status" data-solution={solution}><i /><span><strong>{solution ? t('Coordinated proposal in model') : t('Current route layout in model')}</strong><small>{t('The complete affected route set is previewed and applied together.')}</small></span></div><div className="route-layout-metrics"><span><strong>{item.current.turns}</strong><small>{t('Current turns')}</small></span><b>→</b><span><strong>{item.proposed.turns}</strong><small>{t('Proposed turns')}</small></span><span><strong>{turnsSaved}</strong><small>{t('Fewer turns')}</small></span><span><strong>{conflictsSaved}</strong><small>{t('Conflicts removed')}</small></span><span><strong>{lengthDelta >= 0 ? '+' : '−'}{Math.abs(lengthDelta / 1000).toFixed(2)} m</strong><small>{t('Length change')}</small></span></div><p>{item.affectedRouteIds.length} {t('routes coordinated on this floor')}</p><footer><button className={solution ? 'active' : ''} onClick={onToggleSolution}>{solution ? t('Show original') : t('Show coordinated solution')}</button><button onClick={onNext}>{t('Skip / next')}</button><button className="primary" disabled={!solution} onClick={onApply}>{t('Apply all routes')}</button></footer></aside>;
 }
 
-function ProjectManager({ appIconUrl, projects, activeId, onClose, onOpen, onNew, onDuplicate, onDelete }: { appIconUrl: string; projects: Array<{ id: string; title: string; updatedAt: string }>; activeId: string; onClose: () => void; onOpen: (id: string) => void; onNew: () => void; onDuplicate: (id: string) => void; onDelete: (id: string) => void }) {
-  const { t } = useI18n();
-  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="project-dialog" role="dialog" aria-modal="true"><header><div><strong>{t('Local projects')}</strong><span>{t('Each project has an isolated local workspace folder')}</span></div><button onClick={onClose}>×</button></header><div className="project-list">{projects.map((project) => <div key={project.id} className={project.id === activeId ? 'active' : ''}><img src={appIconUrl} alt="" /><div><strong>{project.title}</strong><span>{t('Updated')} {new Date(project.updatedAt).toLocaleString()}</span></div><button onClick={() => onOpen(project.id)}>{project.id === activeId ? t('Current project') : t('Open')}</button><button onClick={() => onDuplicate(project.id)}>{t('Duplicate')}</button><button className="danger" onClick={() => onDelete(project.id)}>{t('Delete')}</button></div>)}</div><footer><button className="primary" onClick={onNew}>{t('Create another project')}</button></footer></div></div>;
+function ProjectManager({ appIconUrl, projects, activeId, onClose, onOpen, onNew, onUpdate, onDuplicate, onExport, onImport, onDelete }: {
+  appIconUrl: string;
+  projects: ProjectSummary[];
+  activeId: string;
+  onClose: () => void;
+  onOpen: (id: string) => Promise<void>;
+  onNew: (title: string, description: string) => Promise<void>;
+  onUpdate: (id: string, title: string, description: string) => Promise<void>;
+  onDuplicate: (id: string) => Promise<void>;
+  onExport: (id: string) => Promise<void>;
+  onImport: () => void;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  const { language, t } = useI18n();
+  const [creating, setCreating] = useState(false); const [editingId, setEditingId] = useState<string>();
+  const [title, setTitle] = useState(''); const [description, setDescription] = useState(''); const [busy, setBusy] = useState<string>(); const [error, setError] = useState('');
+  const dateFormatter = useMemo(() => new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }), [language]);
+  const beginCreate = () => { setCreating(true); setEditingId(undefined); setTitle(''); setDescription(''); setError(''); };
+  const beginEdit = (project: ProjectSummary) => { setEditingId(project.id); setCreating(false); setTitle(project.title); setDescription(project.description); setError(''); };
+  const stopEditing = () => { setCreating(false); setEditingId(undefined); setTitle(''); setDescription(''); setError(''); };
+  const run = async (key: string, action: () => Promise<void>) => { setBusy(key); setError(''); try { await action(); } catch (caught) { setError(caught instanceof Error ? caught.message : t('The project action could not be completed.')); } finally { setBusy(undefined); } };
+  const submit = (event: FormEvent) => { event.preventDefault(); const cleanTitle = title.trim(); if (!cleanTitle) { setError(t('Enter a project name.')); return; } void run(creating ? 'create' : `edit-${editingId}`, async () => { if (creating) await onNew(cleanTitle, description); else if (editingId) { await onUpdate(editingId, cleanTitle, description); stopEditing(); } }); };
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="project-dialog project-manager-dialog" role="dialog" aria-modal="true" aria-label={t('Project management')}>
+    <header><div><strong>{t('Project management')}</strong><span>{projects.length} {t(projects.length === 1 ? 'local project' : 'local projects')}</span></div><button className="dialog-close" aria-label={t('Close dialog')} onClick={onClose}>×</button></header>
+    <div className="project-manager-toolbar"><div><strong>{t('Projects')}</strong><span>{t('Create, describe, duplicate, back up, or restore local projects.')}</span></div><div><button onClick={onImport}><Upload size={15} />{t('Import backup')}</button><button className="primary" onClick={beginCreate}><FilePlus2 size={15} />{t('New project')}</button></div></div>
+    {(creating || editingId) && <form className="project-details-form" onSubmit={submit}><div><strong>{t(creating ? 'Create project' : 'Edit project details')}</strong><span>{t(creating ? 'Start a separate local infrastructure project.' : 'Update the name and description shown in this list.')}</span></div><label><span>{t('Project name')}</span><input autoFocus value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} /></label><label><span>{t('Project description')}</span><textarea value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} /></label>{error && <p className="project-manager-error">{error}</p>}<footer><button type="button" onClick={stopEditing}>{t('Cancel')}</button><button className="primary" disabled={!!busy} type="submit">{t(creating ? 'Create project' : 'Save details')}</button></footer></form>}
+    {!creating && !editingId && error && <p className="project-manager-error standalone">{error}</p>}
+    <div className="project-list project-card-list">{projects.map((project) => { const active = project.id === activeId; return <article key={project.id} className={active ? 'active' : ''}>
+      <div className="project-card-icon"><img src={appIconUrl} alt="" /></div><div className="project-card-copy"><div><strong>{project.title}</strong>{active && <em>{t('Active')}</em>}</div><p>{project.description || t('No description')}</p><span>{t('Updated')} {dateFormatter.format(new Date(project.updatedAt))}</span></div>
+      <div className="project-card-actions"><button className={active ? 'current' : 'primary'} disabled={active || !!busy} onClick={() => void run(`open-${project.id}`, () => onOpen(project.id))}>{active ? t('Current project') : t('Open')}</button><button title={t('Edit project details')} disabled={!!busy} onClick={() => beginEdit(project)}><Pencil size={14} /></button><button title={t('Duplicate')} disabled={!!busy} onClick={() => void run(`duplicate-${project.id}`, () => onDuplicate(project.id))}><Copy size={14} /></button><button title={t('Export backup')} disabled={!!busy} onClick={() => void run(`export-${project.id}`, () => onExport(project.id))}><Download size={14} /></button><button className="danger" title={t('Delete')} disabled={active || !!busy} onClick={() => void run(`delete-${project.id}`, () => onDelete(project.id))}><Trash2 size={14} /></button></div>
+    </article>; })}{!projects.length && <div className="empty-panel"><strong>{t('No projects yet')}</strong><p>{t('Create a project or import a validated backup.')}</p></div>}</div>
+  </div></div>;
 }
 
 function FirstRunScreen({ appIconUrl, notice, onCreate }: { appIconUrl: string; notice: string; onCreate: (title: string) => Promise<void> }) {

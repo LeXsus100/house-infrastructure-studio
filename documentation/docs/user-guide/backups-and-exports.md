@@ -6,21 +6,20 @@ send, or publish them.
 For the visual workflow and current export dialog, see
 [Exports and field output](../features/exports.md).
 
-## JSON project backup
+## Project ZIP backup
 
-Use the toolbar backup command to export the current validated project snapshot.
-The JSON contains the structured model needed for project import, including
-photo-marker metadata.
+Open **Projects**, then choose **Export backup** on the project card. The app
+creates a ZIP containing `project.json` and every attached photograph under
+`assets/photos/`. Blueprint images are included in the project snapshot.
 
-!!! warning "Photograph files require a workspace copy"
+Choose **Import backup** in Projects to restore the ZIP. The app validates the
+manifest and required photo files, creates an independent project with fresh
+record identifiers, and restores the image files to its new workspace. A failed
+restore removes the partially imported project.
 
-    Photo files live in the project workspace under `assets/photos/`. The JSON
-    backup records their metadata; the binary files remain in that folder. Copy
-    the project workspace as part of any full disaster-recovery backup.
-
-Blueprint image data is stored in the validated project snapshot. Even so,
-retain the original plan outside the app because it is the authoritative source
-document.
+Legacy JSON import remains available for projects with no photo attachments.
+A JSON file that references photographs requires a ZIP containing those files.
+Keep the original plan images and separate copies of important backups.
 
 ## Wall schemes
 
@@ -38,6 +37,13 @@ measurements on the previewed wall can also be hidden. Printed labels are placed
 into the nearest free area and connected back to their anchor with a leader line,
 which prevents ordinary device, route, and measurement text from stacking on
 top of other labels.
+
+## Room surface sheets
+
+Select a room to export its floor or ceiling scheme from Properties. The sheet
+type selector also switches between wall elevation, floor plan, and ceiling
+plan. Review the selected room, viewing direction, surface devices, routes, and
+annotation visibility before saving PNG or PDF output.
 
 ## Current-view snapshots
 
@@ -60,8 +66,8 @@ rebuild them after model changes.
 ## Safe backup practice
 
 1. Save and wait for the save status to settle.
-2. Export a JSON project backup.
-3. If photographs matter, separately copy the matching project workspace.
+2. Export a project ZIP backup from Projects.
+3. Restore a copy and verify the geometry and attached photographs.
 4. Store at least one copy outside the application's data directory.
 5. Test importing a disposable copy after significant releases.
 6. Inspect content before sharing; a backup can reveal the physical layout and
@@ -77,4 +83,7 @@ Print the resolved browser/server database path with:
 
 ```powershell
 npm run db:path
-```
+```The project backup command in **Projects** creates a ZIP containing the validated
+project manifest and attached photo files. Import checks the archive contents,
+creates fresh object identifiers, and restores photographs to the new workspace.
+Legacy JSON imports are supported for projects without photo attachments.

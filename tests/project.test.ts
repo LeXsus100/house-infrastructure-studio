@@ -77,7 +77,7 @@ describe('project serialization and history', () => {
     expect(startingFloorId(project)).toBe('zero');
   });
 
-  it('repairs floor blueprint registration around the elevation-zero reference', () => {
+  it('only registers around elevation zero when explicitly requested, never on project load', () => {
     const project = createDefaultProject();
     const baseBlueprint = { dataUrl: 'data:image/png;base64,AA==', fileName: 'ground.png', naturalWidth: 448, naturalHeight: 1090, scaleMmPerPixel: 18.018, offsetXmm: 0, offsetZmm: 0, rotationDeg: 0, opacity: .4, visible: true, alignmentPointPx: { x: 14, z: 1013 } };
     project.floors[0].blueprint = baseBlueprint;
@@ -86,7 +86,7 @@ describe('project serialization and history', () => {
     const ground = aligned[0].blueprint!; const upper = aligned[1].blueprint!;
     expect(blueprintPixelToWorld(upper, upper.alignmentPointPx!)).toEqual(blueprintPixelToWorld(ground, ground.alignmentPointPx!));
     const upgraded = upgradeProject(project);
-    expect(blueprintPixelToWorld(upgraded.floors[1].blueprint!, upgraded.floors[1].blueprint!.alignmentPointPx!)).toEqual(blueprintPixelToWorld(upgraded.floors[0].blueprint!, upgraded.floors[0].blueprint!.alignmentPointPx!));
+    expect(upgraded.floors.map((floor)=>floor.blueprint)).toEqual(project.floors.map((floor)=>floor.blueprint));
   });
 
   it('adds new structural and floor-transition catalogue entries to existing projects', () => {

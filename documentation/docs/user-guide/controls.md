@@ -59,23 +59,22 @@ sidebar state.
 | --- | --- |
 | Left click | Select, place, or add the next point for the active tool. |
 | `Ctrl` + left click | Add another object of the same type to the current selection. During staircase drawing, add an intermediate corner. |
-| Double-click | Close a room boundary. |
+| Click the first room corner | Close a manually drawn room boundary. |
 | `Shift` while placing | Temporarily bypass grid and wall snapping. |
 | `Escape` | Cancel the current drawing and clear selection. |
 | `Delete` or `Backspace` | Cancel an unfinished drawing; in Select mode, delete the selection. |
 
-### Exact wall length
+### Precise wall editing
 
-1. Choose **Wall** or press `W`.
-2. Click the first point.
-3. Point the cursor in the intended direction.
-4. Type the length in metres.
-5. Press `Enter`.
+Choose **Wall** or press `W`, then click the start and end points. Select the
+wall to edit its exact geometry in Properties. In Select mode, arrow keys move
+selected walls in 5 mm increments and update connected geometry.
 
-Both `.` and `,` are accepted as decimal separators. `Backspace` edits the
-pending value. A green target shows the snapped location. Wall snapping can
-project to any point along an existing wall, including endpoints and the
-midpoint.
+### Room boundaries
+
+Choose **Room**, click inside an enclosed space, or click the corners and return
+to the first corner. Confirm the name, description, and category in the creation
+dialog. See [Rooms and structures](../features/rooms-and-structures.md).
 
 ### Staircase path
 

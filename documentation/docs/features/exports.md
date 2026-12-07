@@ -16,19 +16,7 @@ Choose **Export → Selected wall scheme** for one wall, or **Batch wall schemes
 for a room, a manual wall selection, or the complete project. The preview uses a
 distortion-free orthographic wall renderer.
 
-<figure class="his-doc-media his-doc-media--wide">
-  <img
-    src="../assets/media/features/wall-scheme-export.png"
-    alt="Wall Scheme Export dialog showing a printable wall with route and device data plus granular content controls"
-    loading="eager"
-    decoding="async"
-  />
-  <figcaption>
-    <strong>Wall Scheme Export.</strong> The paper preview combines wall
-    geometry, installed routes, devices, dimensions, labels, legend, and title
-    information for site work and later maintenance.
-  </figcaption>
-</figure>
+
 
 ### Scope and paper
 
@@ -56,7 +44,20 @@ Annotation blocks are placed into nearby free space and connected to their
 anchors with leader lines. This layout reduces label collisions on dense wall
 schemes. Custom measurement text keeps the calculated metric length beside it.
 
-## EXPORT 02 · Current-view print sheet
+## EXPORT 02 · Room floor and ceiling schemes
+
+Select a room and choose its floor or ceiling scheme action in Properties,
+or switch the sheet type in the export dialog. Choose **Room to document**,
+then review the plan preview. Floor sheets default to a view from above;
+ceiling sheets default to a view from below. Check the viewing direction before
+using the sheet on site.
+
+Surface sheets include the room boundary, relevant openings, devices mounted
+to the selected surface, and routes in its floor or ceiling band. Content
+controls determine which objects and annotations appear. Save the reviewed
+sheet as PNG or PDF using the available paper settings.
+
+## EXPORT 03 · Current-view print sheet
 
 Enter **View** mode, prepare the camera and visibility, then choose **Capture
 current view**. The scene is captured in a light, low-ink style and placed on an
@@ -70,7 +71,7 @@ result as PNG or PDF.
 The captured scene follows the current floor or Full house scope, camera,
 service filters, room isolation, X-ray state, and 2D or perspective projection.
 
-## EXPORT 03 · Overview and field review
+## EXPORT 04 · Overview and field review
 
 Overview supplies live totals and filtered inventories that can be reviewed
 before exporting. A practical field package can combine:
@@ -85,17 +86,17 @@ Wall sheets can include route dimensions, device positions, service labels, and
 installation metadata for electricians, installers, and maintenance work on
 site. Review each sheet against the latest saved project before use.
 
-## EXPORT 04 · Photographs and backup boundaries
+## EXPORT 05 · Photographs and backup boundaries
 
-The JSON backup contains structured project data and photo metadata. Image bytes
-remain in the matching project workspace under `assets/photos/`. A complete
-recovery copy therefore includes both the exported JSON and the project
-workspace when photographs are important.
+The project backup command in **Projects** creates a ZIP containing the validated
+project manifest and attached photo files. Import checks the archive contents,
+creates fresh object identifiers, and restores photographs to the new workspace.
+Legacy JSON imports are supported for projects without photo attachments.
 
 Blueprint image data is included in the validated snapshot. The original plan
 should also be retained as the authoritative source document.
 
-## EXPORT 05 · Safe local output
+## EXPORT 06 · Safe local output
 
 Exports remain on the current computer until someone chooses to copy, send, or
 publish them. Floor geometry, concealed services, equipment records, and

@@ -7,13 +7,53 @@ description: Current and previous releases, with notable changes by version.
 
 <div class="his-page-lead">
   <span class="his-section-id">RELEASE STATUS</span>
-  <p>Version 0.3.0 is the current House Infrastructure Studio release, dated 29 September 2026.</p>
+  <p>Version 0.4.2 is the current documented release, dated 7 December 2026.</p>
 </div>
 
 | Status | Version | Date | Link |
 | --- | --- | --- | --- |
-| Current release | **0.3.0** | 29 September 2026 | [Open v0.3.0](https://github.com/LeXsus100/house-infrastructure-studio/releases/tag/v0.3.0) |
-| Previous release | **0.2.11** | 29 August 2026 | [Open v0.2.11](https://github.com/LeXsus100/house-infrastructure-studio/releases/tag/v0.2.11) |
+| Current release | **0.4.2** | 7 December 2026 | [Open v0.4.2](https://github.com/LeXsus100/house-infrastructure-studio/releases/tag/v0.4.2) |
+| Previous release | **0.3.0** | 29 September 2026 | [Open v0.3.0](https://github.com/LeXsus100/house-infrastructure-studio/releases/tag/v0.3.0) |
+
+## 0.4.2 · 7 December 2026
+
+### Workspace and catalogue
+
+- Introduce a flat drafting interface with square controls, compact creation
+  tools, reorganized Properties, and selectable local accent palettes.
+- Add a dedicated Devices & furniture sidebar with category browsing, search,
+  indoor/outdoor variants, placement associations, and 3D mounting previews.
+- Move project checks to the header Diagnostics dialog, grouped into routes,
+  connections, and lighting, with access to the lighting inspection workspace.
+
+### Architectural modelling
+
+- Add enclosed-space room recognition, manual corner boundaries, and a creation
+  dialog for names, descriptions, categories, and calculated area.
+- Add polygon column bases, opening-width input, chimney references, and
+  cross-floor object copying with optional centred chimney risers.
+- Improve wall core joins, lining geometry, connected wall movement, opening
+  placement, and wall/floor/ceiling device mounting.
+- Refine measurement target selection and annotation interaction.
+
+### Project recovery
+
+- Export project ZIP backups with the manifest and attached photographs.
+- Validate photo completeness during restore and create fresh record identifiers
+  for independent imported or duplicated projects.
+- Retain legacy JSON import for projects without photograph attachments.
+
+### Blueprints and output
+
+- Add one-point position alignment and two-point alignment with explicit scale
+  adjustment of either floor, distance checks, and fixed north orientation.
+- Add an overlay preview with zoom, pan, and blend controls before applying
+  blueprint registration.
+- Add room floor and ceiling schemes with viewing-direction controls and local
+  PNG/PDF output alongside wall elevations and current-view sheets.
+- Expand rack cable-exit configuration and connected-route handling.
+- Replace documentation feature media and expand the architectural workflow
+  guides for the 0.4.2 interface.
 
 ## 0.3.0 · 29 September 2026
 

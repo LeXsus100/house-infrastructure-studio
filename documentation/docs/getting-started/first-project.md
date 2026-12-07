@@ -48,18 +48,17 @@ installation metadata. Press `X` to inspect and select the concealed result.
 - Switch between perspective and **2D View**.
 - Enter **View** mode to inspect the model without editing panels.
 - Switch to the whole-house overview for inventory and room/zone reports.
-- Open Light to trace documented switch-to-light cable continuity.
+- Open Diagnostics → Lighting to trace documented switch-to-light cable continuity.
 - Review project diagnostics for clashes, excessive cable length, incomplete
   risers or correspondences, and unconnected devices.
 - Generate a wall scheme or current-view PNG/PDF to check field readability.
 
 ## 7. Save and back up
 
-Wait for autosave or use explicit Save, then export a JSON backup from the
-toolbar. Keep that backup outside the application's own data directory. The
-current JSON backup includes photo metadata. The binary photo files remain in
-the project workspace; read [Backups and exports](../user-guide/backups-and-exports.md)
-before relying on one backup format.
+Wait for autosave or use explicit Save. Open **Projects** and export a ZIP
+backup from the project card. It includes the project manifest and attached
+photographs. Store it separately and test a restore. See
+[Backups and exports](../user-guide/backups-and-exports.md) for recovery details.
 
 The [feature guide](../features/index.md) provides a visual map of the complete
-0.3.0 interface.
+0.4.2 interface.

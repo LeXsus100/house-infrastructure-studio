@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Device, Floor, FloorBlueprint, ProjectSnapshot, Route, Wall } from '../shared/types';
 import { alignBlueprintToReference, blueprintPixelToWorld, setBlueprintNorthArrow, updateBlueprintTransformPreservingAlignment, worldToBlueprintPixel } from '../src/lib/blueprint';
-import { nearestWallPoint, preferredOrthogonalPlaneRoute, routePointsKeepDeviceClearance, routeSegmentDetourDevices, routeTurnCount, wallRenderEndExtensions, wallRenderIntersectionCuts } from '../src/lib/geometry';
-import { createDefaultRackConfiguration, createDefaultRackSystem, normalizeRackModules, rackUsedUnits, upgradeLegacyPreparedRack } from '../src/lib/rack';
+import { enforceRackCableExitRoute, nearestWallPoint, preferredOrthogonalPlaneRoute, reattachRouteEndpointsToDevice, routePointsKeepDeviceClearance, routeSegmentDetourDevices, routeTurnCount, wallRenderEndExtensions, wallRenderIntersectionCuts } from '../src/lib/geometry';
+import { createDefaultRackConfiguration, createDefaultRackSystem, createRackSystemFromConfiguration, normalizeRackModules, rackCableExitWorldPoints, rackUsedUnits, upgradeLegacyPreparedRack } from '../src/lib/rack';
 import { effectiveRiserDiameterMm, riserRouteGroups, riserRouteSlots, transitionContinuityAudit, transitionFlowAudit } from '../src/lib/riser';
 import { findJunctionDiagnostics, findOverlengthCables, findRiserDiagnostics, findUnconnectedDevices } from '../src/lib/diagnostics';
 import { portDirectionFits, reassignRouteDevicePort, replacementPorts, routeCreationPortFits, routeEndpointDirectionsCoherent, routeFlowFromEndpointPorts, routesUsingDevicePort } from '../src/lib/ports';
@@ -230,5 +230,54 @@ describe('infrastructure planning extensions', () => {
     const shelf = rack.modules.filter((module) => module.shelfGroupId); expect(new Set(shelf.map((module) => module.startUnit))).toEqual(new Set([5])); expect(new Set(shelf.map((module) => module.heightUnits))).toEqual(new Set([5]));
     const reversed = normalizeRackModules({ ...rack, modules: [...rack.modules].reverse() }); expect(reversed.modules[0].startUnit).toBe(1); expect(rackUsedUnits(reversed)).toBe(15); expect(reversed.modules.some((module) => module.ports.some((port) => port.connectorType === 'RJ45'))).toBe(true);
     const legacy = { totalUnits: 18, modules: rack.modules.filter((module) => !['48-port patch panel','24-port patch panel','Empty / cable space'].includes(module.name)).map((module) => ({ ...module, shelfGroupId: undefined, shelfSlot: undefined, shelfSlotCount: undefined, startUnit: module.name === 'NAS' ? 7 : module.name === 'Router' ? 9 : module.name === 'Mini PC' ? 10 : module.startUnit, heightUnits: module.name === 'NAS' ? 2 : 1 })) }; const upgraded = upgradeLegacyPreparedRack(legacy, 'rack-legacy', []); expect(upgraded.configuration.modules.filter((module) => module.kind === 'patch-panel')).toHaveLength(2); expect(upgraded.externalPorts).toHaveLength(72);
+  });
+
+  it('creates independent placed racks from the editable rack preset', () => {
+    const preset = createDefaultRackConfiguration();
+    preset.totalUnits = 28;
+    preset.modules[0].name = 'Preset UPS';
+    const first = createRackSystemFromConfiguration(preset, 'rack-a');
+    const second = createRackSystemFromConfiguration(preset, 'rack-b');
+    expect(first.configuration.totalUnits).toBe(28);
+    expect(first.configuration.modules[0].name).toBe('Preset UPS');
+    expect(first.externalPorts.every((port) => port.deviceId === 'rack-a')).toBe(true);
+    expect(second.externalPorts.every((port) => port.deviceId === 'rack-b')).toBe(true);
+    const firstIds = new Set(first.configuration.modules.flatMap((module) => [module.id, ...module.ports.map((port) => port.id)]));
+    const secondIds = new Set(second.configuration.modules.flatMap((module) => [module.id, ...module.ports.map((port) => port.id)]));
+    expect([...firstIds].some((id) => secondIds.has(id))).toBe(false);
+    const firstPortIds = new Set(first.configuration.modules.flatMap((module) => module.ports.map((port) => port.id)));
+    first.configuration.modules.flatMap((module) => module.ports).forEach((port) => {
+      if (port.pairedPortId) expect(firstPortIds.has(port.pairedPortId)).toBe(true);
+      if (port.connectedPortId) expect(firstPortIds.has(port.connectedPortId)).toBe(true);
+    });
+    expect(first.externalPorts).toHaveLength(72);
+  });
+
+  it('keeps independent rack cables inside one configurable managed opening', () => {
+    const prepared = createDefaultRackSystem('rack-a');
+    const rack = equipment({
+      id: 'rack-a', dimensions: { width: 800, height: 1200, depth: 1000 }, position: { x: 1000, y: 600, z: 2000 },
+      rackConfiguration: { ...prepared.configuration, cableExit: { face: 'back', horizontal: .25, vertical: -.4, widthMm: 240, heightMm: 160, managementDepthMm: 300 } },
+      ports: prepared.externalPorts
+    });
+    const first = rackCableExitWorldPoints(rack, prepared.externalPorts[0].id)!; const second = rackCableExitWorldPoints(rack, prepared.externalPorts[1].id)!;
+    expect(first.managed.z).toBe(first.opening.z - 300);
+    expect(first.opening.x).not.toBe(second.opening.x);
+    expect(Math.abs(first.opening.x - (rack.position.x + .25 * (800 - 240) / 2))).toBeLessThanOrEqual(120);
+    expect(Math.abs(first.opening.y - (rack.position.y - .4 * (1200 - 160) / 2))).toBeLessThanOrEqual(80);
+  });
+
+  it('routes house connections through the rack opening and moves them with rack edits', () => {
+    const prepared = createDefaultRackSystem('rack-a'); const exposed = prepared.externalPorts[0];
+    const rack = equipment({ id: 'rack-a', dimensions: { width: 800, height: 1200, depth: 1000 }, position: { x: 1000, y: 600, z: 2000 }, rackConfiguration: prepared.configuration, ports: prepared.externalPorts });
+    const route = { id: 'rack-route', kind: 'cable', name: 'DA-F0-001', serviceCategory: 'data', floorId: 'floor', sourceDeviceId: rack.id, sourcePortId: exposed.id, points: [{ id: 'endpoint', order: 0, x: 1000, y: 600, z: 1500 }, { id: 'anchor', order: 1, x: 3000, y: 150, z: 2000 }] } as Route;
+    const enforced = enforceRackCableExitRoute(route, [rack]); const exit = rackCableExitWorldPoints(rack, exposed.id)!;
+    expect(enforced.points.filter((point) => point.automatic === 'rack-cable-exit')).toHaveLength(2);
+    expect(enforced.points.some((point) => point.x === exit.opening.x && point.y === exit.opening.y && point.z === exit.opening.z)).toBe(true);
+    expect(enforced.points.some((point) => point.x === exit.managed.x && point.y === exit.managed.y && point.z === exit.managed.z)).toBe(true);
+    const moved = { ...rack, position: { ...rack.position, x: rack.position.x + 500 } }; const reattached = reattachRouteEndpointsToDevice(enforced, moved);
+    const movedExit = rackCableExitWorldPoints(moved, exposed.id)!;
+    expect(reattached.points.some((point) => point.automatic === 'rack-cable-exit' && point.x === movedExit.opening.x)).toBe(true);
+    expect(reattached.points.some((point) => point.automatic === 'rack-cable-exit' && point.x === exit.opening.x)).toBe(false);
   });
 });

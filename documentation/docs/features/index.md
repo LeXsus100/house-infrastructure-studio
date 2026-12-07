@@ -1,12 +1,12 @@
 ---
 title: Features
-description: Feature map for House Infrastructure Studio 0.3.0.
+description: Feature map for House Infrastructure Studio 0.4.2.
 ---
 
 # Features
 
 <div class="his-page-lead">
-  <span class="his-section-id">VERSION 0.3.0</span>
+  <span class="his-section-id">VERSION 0.4.2</span>
   <p>House Infrastructure Studio combines the architectural shell of a home with its electrical, data, plumbing, HVAC, security, automation, and other technical systems in one local 3D project.</p>
 </div>
 
@@ -18,18 +18,28 @@ metadata, photographs, and printable output.
 <figure class="his-doc-media his-doc-media--wide">
   <img
     src="../assets/media/features/main-interface-full-house.png"
-    alt="House Infrastructure Studio showing the complete house in the main editor with X-ray disabled"
+    alt="House Infrastructure Studio 0.4.2 showing a furnished architectural level with X-ray disabled"
     loading="eager"
     decoding="async"
   />
   <figcaption>
-    <strong>Main interface.</strong> The full-house view keeps floors at their
-    true elevations while the header provides Overview, Light, Settings,
+    <strong>Main interface.</strong> The active level is shown beside compact
+    creation tools while the header provides Overview, Diagnostics, Settings,
     Edit/View, X-ray, 2D, export, theme, language, and documentation controls.
   </figcaption>
 </figure>
 
 ## Choose an area
+
+Version 0.4.2 introduces a flat drafting interface with square controls, compact
+Properties sections, and a searchable device catalogue. Architectural work now
+includes enclosed-room recognition, polygon columns, connected wall movement,
+and detailed blueprint alignment. Room floor and ceiling sheets extend the
+printable installation record.
+
+For detailed procedures, see [Blueprints and levels](blueprints-and-levels.md),
+[Rooms and structures](rooms-and-structures.md), and
+[Devices and measurements](devices-and-measurements.md).
 
 <div class="his-feature-grid">
   <a class="his-feature-card" href="editor-and-views/">

@@ -95,7 +95,7 @@ installation can still be verified.
 ## 8. Save, back up, and review
 
 Autosave writes after an 800 ms quiet period; explicit Save follows the same
-validated transaction path. Export a JSON backup at meaningful milestones and
+validated transaction path. Export a project ZIP backup at meaningful milestones and
 keep a separate copy. Before field use, review the whole-house overview,
 inventory, room/zone organization, diagnostics, and elevations.
 

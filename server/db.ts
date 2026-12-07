@@ -30,6 +30,42 @@ const parse = <T>(value: unknown, fallback: T): T => {
 };
 const bool = (value: unknown) => Number(value) === 1;
 
+const freshIdMap = <T extends { id: string }>(items: T[]) => new Map(items.map((item) => [item.id, crypto.randomUUID()]));
+const mappedId = (map: Map<string, string>, id: string | undefined) => id ? map.get(id) ?? id : undefined;
+
+/** Creates an independent project graph whose globally keyed records cannot collide in SQLite. */
+export function cloneProjectSnapshot(source: ProjectSnapshot, title = source.title): ProjectSnapshot {
+  const copy = structuredClone(source); const now = new Date().toISOString(); const projectId = crypto.randomUUID();
+  const floorIds = freshIdMap(copy.floors); const wallIds = freshIdMap(copy.walls); const roomCategoryIds = freshIdMap(copy.roomCategories); const roomIds = freshIdMap(copy.rooms);
+  const deviceIds = freshIdMap(copy.devices); const portIds = new Map(copy.devices.flatMap((device) => device.ports.map((port) => [port.id, crypto.randomUUID()] as const)));
+  const routeIds = freshIdMap(copy.routes); const routePointIds = new Map(copy.routes.flatMap((route) => route.points.map((point) => [point.id, crypto.randomUUID()] as const)));
+  const measurementIds = freshIdMap(copy.measurements); const presetIds = freshIdMap(copy.exportPresets); const cameraIds = freshIdMap(copy.cameraViews); const lightingIds = freshIdMap(copy.lightingControls); const markerIds = freshIdMap(copy.photoMarkers);
+  const photoIds = new Map(copy.photoMarkers.flatMap((marker) => marker.photos.map((photo) => [photo.id, crypto.randomUUID()] as const)));
+  const objectIds = new Map<string, string>([...floorIds, ...wallIds, ...roomCategoryIds, ...roomIds, ...deviceIds, ...portIds, ...routeIds, ...routePointIds, ...measurementIds, ...presetIds, ...cameraIds, ...lightingIds, ...markerIds, ...photoIds]);
+  copy.id = projectId; copy.title = title; copy.createdAt = now; copy.updatedAt = now;
+  copy.floors = copy.floors.map((floor) => ({ ...floor, id: floorIds.get(floor.id)!, blueprint: floor.blueprint ? { ...floor.blueprint, scaleReference: floor.blueprint.scaleReference ? {...floor.blueprint.scaleReference,floorId:floorIds.get(floor.blueprint.scaleReference.floorId)??floor.blueprint.scaleReference.floorId} : undefined, registration: floor.blueprint.registration ? { ...floor.blueprint.registration, referenceFloorId: floorIds.get(floor.blueprint.registration.referenceFloorId) ?? floor.blueprint.registration.referenceFloorId } : undefined } : undefined }));
+  copy.walls = copy.walls.map((wall) => ({ ...wall, id: wallIds.get(wall.id)!, floorId: floorIds.get(wall.floorId) ?? wall.floorId }));
+  copy.roomCategories = copy.roomCategories.map((category) => ({ ...category, id: roomCategoryIds.get(category.id)! }));
+  copy.rooms = copy.rooms.map((room) => ({ ...room, id: roomIds.get(room.id)!, floorId: floorIds.get(room.floorId) ?? room.floorId, categoryId: mappedId(roomCategoryIds, room.categoryId), wallIds: room.wallIds.map((id) => wallIds.get(id) ?? id) }));
+  copy.devices = copy.devices.map((device) => {
+    const rackModuleIds = device.rackConfiguration ? freshIdMap(device.rackConfiguration.modules) : new Map<string, string>();
+    const rackShelfGroupIds = new Map<string, string>();
+    device.rackConfiguration?.modules.forEach((module) => {
+      if (module.shelfGroupId && !rackShelfGroupIds.has(module.shelfGroupId)) rackShelfGroupIds.set(module.shelfGroupId, crypto.randomUUID());
+    });
+    const rackPortIds = new Map(device.rackConfiguration?.modules.flatMap((module) => module.ports.map((port) => [port.id, crypto.randomUUID()] as const)) ?? []);
+    const rackConfiguration = device.rackConfiguration ? { ...device.rackConfiguration, modules: device.rackConfiguration.modules.map((module) => ({ ...module, id: rackModuleIds.get(module.id)!, shelfGroupId: mappedId(rackShelfGroupIds, module.shelfGroupId), ports: module.ports.map((port) => ({ ...port, id: rackPortIds.get(port.id)!, pairedPortId: mappedId(rackPortIds, port.pairedPortId), connectedPortId: mappedId(rackPortIds, port.connectedPortId), externalPortId: mappedId(portIds, port.externalPortId) })) })) } : undefined;
+    return { ...device, id: deviceIds.get(device.id)!, floorId: floorIds.get(device.floorId) ?? device.floorId, roomId: mappedId(roomIds, device.roomId), wallId: mappedId(wallIds, device.wallId), accessibleFloorIds: device.accessibleFloorIds?.map((id) => floorIds.get(id) ?? id), transitionToFloorId: mappedId(floorIds, device.transitionToFloorId), ports: device.ports.map((port) => ({ ...port, id: portIds.get(port.id)!, deviceId: deviceIds.get(device.id)! })), rackConfiguration, riserRouteLinks: device.riserRouteLinks?.map((link) => ({ ...link, id: crypto.randomUUID(), routeAId: routeIds.get(link.routeAId) ?? link.routeAId, routeBId: routeIds.get(link.routeBId) ?? link.routeBId })), junctionRouteGroups: device.junctionRouteGroups?.map((group) => ({ ...group, id: crypto.randomUUID(), incomingRouteIds: group.incomingRouteIds.map((id) => routeIds.get(id) ?? id), outgoingRouteIds: group.outgoingRouteIds.map((id) => routeIds.get(id) ?? id) })) };
+  });
+  copy.routes = copy.routes.map((route) => ({ ...route, id: routeIds.get(route.id)!, floorId: floorIds.get(route.floorId) ?? route.floorId, roomIds: route.roomIds.map((id) => roomIds.get(id) ?? id), wallIds: route.wallIds.map((id) => wallIds.get(id) ?? id), sourceDeviceId: mappedId(deviceIds, route.sourceDeviceId), destinationDeviceId: mappedId(deviceIds, route.destinationDeviceId), sourcePortId: mappedId(portIds, route.sourcePortId), destinationPortId: mappedId(portIds, route.destinationPortId), conduit: route.conduit ? { ...route.conduit, containsCableIds: route.conduit.containsCableIds.map((id) => routeIds.get(id) ?? id) } : undefined, points: route.points.map((point) => ({ ...point, id: routePointIds.get(point.id)! })) }));
+  copy.measurements = copy.measurements.map((measurement) => ({ ...measurement, id: measurementIds.get(measurement.id)!, projectId, wallId: mappedId(wallIds, measurement.wallId), roomId: mappedId(roomIds, measurement.roomId), referencedObjectIds: measurement.referencedObjectIds.map((id) => objectIds.get(id) ?? id) }));
+  copy.exportPresets = copy.exportPresets.map((preset) => ({ ...preset, id: presetIds.get(preset.id)! }));
+  copy.cameraViews = copy.cameraViews.map((view) => ({ ...view, id: cameraIds.get(view.id)! }));
+  copy.lightingControls = copy.lightingControls.map((control) => ({ ...control, id: lightingIds.get(control.id)!, switchDeviceId: deviceIds.get(control.switchDeviceId) ?? control.switchDeviceId, lightDeviceIds: control.lightDeviceIds.map((id) => deviceIds.get(id) ?? id) }));
+  copy.photoMarkers = copy.photoMarkers.map((marker) => ({ ...marker, id: markerIds.get(marker.id)!, projectId, floorId: floorIds.get(marker.floorId) ?? marker.floorId, photos: marker.photos.map((photo) => { const id = photoIds.get(photo.id)!; const extension = photo.storedFileName.match(/\.[a-z0-9]+$/i)?.[0] ?? ''; return { ...photo, id, markerId: markerIds.get(marker.id)!, storedFileName: `${id}${extension}` }; }) }));
+  return copy;
+}
+
 export function openDatabase(path = defaultDatabasePath): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
@@ -138,7 +174,7 @@ export class ProjectRepository {
         const mounting = parse<Partial<ProjectSnapshot['deviceTypes'][number]>>(row.mounting_json, {});
         return { id: String(row.id), categoryId: String(row.category_id), name: String(row.name), serviceCategory: String(row.service_category) as never,
           shape: String(row.shape) as never, defaultDimensions: parse(row.default_dimensions_json, { width: 100, height: 100, depth: 100 }), defaultDisplayColor: row.default_display_color ? String(row.default_display_color) : undefined,
-          builtInRevision: mounting.builtInRevision, family: mounting.family ?? 'device', defaultBackFace: mounting.defaultBackFace ?? 'back', defaultAssociation: mounting.defaultAssociation ?? 'wall', defaultPorts: mounting.defaultPorts ?? [], unlimitedPorts: mounting.unlimitedPorts ?? false, defaultPortSpaceMm: mounting.defaultPortSpaceMm, custom: bool(row.custom) };
+          polygonSides: mounting.polygonSides, builtInRevision: mounting.builtInRevision, family: mounting.family ?? 'device', defaultBackFace: mounting.defaultBackFace ?? 'back', defaultAssociation: mounting.defaultAssociation ?? 'wall', defaultPorts: mounting.defaultPorts ?? [], defaultRackConfiguration: mounting.defaultRackConfiguration, unlimitedPorts: mounting.unlimitedPorts ?? false, defaultPortSpaceMm: mounting.defaultPortSpaceMm, custom: bool(row.custom) };
       }),
       devices: devices.map((row) => {
         const electrical = parse<Record<string, unknown>>(row.electrical_json, {});
@@ -182,7 +218,7 @@ export class ProjectRepository {
           roomIds: parse(row.room_ids_json, []), wallIds: parse(row.wall_ids_json, []), sourceDeviceId: row.source_device_id ? String(row.source_device_id) : undefined,
           destinationDeviceId: row.destination_device_id ? String(row.destination_device_id) : undefined, sourcePortId: row.source_port_id ? String(row.source_port_id) : undefined,
           destinationPortId: row.destination_port_id ? String(row.destination_port_id) : undefined,
-          points: routePoints.filter((point) => point.route_id === row.id).map((point) => ({ id: String(point.id), order: Number(point.sort_order), x: Number(point.x_mm), y: Number(point.y_mm), z: Number(point.z_mm), automatic: point.automatic === 'crossing-clearance' ? 'crossing-clearance' as const : undefined })),
+          points: routePoints.filter((point) => point.route_id === row.id).map((point) => ({ id: String(point.id), order: Number(point.sort_order), x: Number(point.x_mm), y: Number(point.y_mm), z: Number(point.z_mm), automatic: point.automatic === 'crossing-clearance' || point.automatic === 'rack-cable-exit' ? point.automatic : undefined })),
           installedLengthMm: row.installed_length_mm == null ? undefined : Number(row.installed_length_mm), spareLengthMm: row.spare_length_mm == null ? undefined : Number(row.spare_length_mm),
           ...technical,
           installationStatus: String(row.installation_status) as never, installationDate: row.installation_date ? String(row.installation_date) : undefined, testStatus: String(row.test_status), testDate: row.test_date ? String(row.test_date) : undefined,
@@ -239,7 +275,7 @@ export class ProjectRepository {
       const insertCategory = this.db.prepare('INSERT INTO categories VALUES (?,?,?,?,?,?)');
       snapshot.categories.forEach((item) => insertCategory.run(item.id, snapshot.id, item.name, item.serviceCategory, item.pattern, item.color));
       const insertType = this.db.prepare('INSERT INTO device_types (id,project_id,category_id,name,service_category,shape,default_dimensions_json,custom,default_display_color,mounting_json) VALUES (?,?,?,?,?,?,?,?,?,?)');
-      snapshot.deviceTypes.forEach((item) => insertType.run(item.id, snapshot.id, item.categoryId, item.name, item.serviceCategory, item.shape, json(item.defaultDimensions), Number(item.custom), item.defaultDisplayColor ?? null, json({ builtInRevision: item.builtInRevision, family: item.family, defaultBackFace: item.defaultBackFace, defaultAssociation: item.defaultAssociation, defaultPorts: item.defaultPorts, unlimitedPorts: item.unlimitedPorts, defaultPortSpaceMm: item.defaultPortSpaceMm })));
+      snapshot.deviceTypes.forEach((item) => insertType.run(item.id, snapshot.id, item.categoryId, item.name, item.serviceCategory, item.shape, json(item.defaultDimensions), Number(item.custom), item.defaultDisplayColor ?? null, json({ polygonSides:item.polygonSides, builtInRevision: item.builtInRevision, family: item.family, defaultBackFace: item.defaultBackFace, defaultAssociation: item.defaultAssociation, defaultPorts: item.defaultPorts, defaultRackConfiguration: item.defaultRackConfiguration, unlimitedPorts: item.unlimitedPorts, defaultPortSpaceMm: item.defaultPortSpaceMm })));
       const insertDevice = this.db.prepare('INSERT INTO devices (id,project_id,type_id,name,category_id,service_category,floor_id,room_id,wall_id,association_type,position_x_mm,position_y_mm,position_z_mm,height_from_floor_mm,distance_along_wall_mm,depth_inside_wall_mm,wall_side,mounting,manufacturer,model,description,rotation_json,dimensions_json,electrical_json,network_requirements,notes,installation_status,installation_date,custom_properties_json,locked,hidden,visual_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
       const insertPort = this.db.prepare('INSERT INTO device_ports (id,device_id,name,port_type,direction,service_category,connector_type,maximum_voltage,maximum_current,network_speed,media_type,notes,position_json,face,required,space_required_mm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
       snapshot.devices.forEach((item) => {
@@ -296,12 +332,7 @@ export class ProjectRepository {
   duplicate(id: string): ProjectSnapshot | null {
     const source = this.get(id);
     if (!source) return null;
-    const copy = structuredClone(source);
-    copy.id = crypto.randomUUID();
-    copy.title = `${source.title} copy`;
-    copy.createdAt = new Date().toISOString();
-    copy.updatedAt = copy.createdAt;
-    return this.save(copy);
+    return this.save(cloneProjectSnapshot(source, `${source.title} copy`));
   }
 }
 

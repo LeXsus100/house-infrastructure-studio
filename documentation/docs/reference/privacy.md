@@ -23,7 +23,7 @@ actual content selected for publication.
 - `src-tauri/icons/` contains neutral icons generated from that source for the Windows executable and installer.
 - Private branding belongs under ignored `local-assets/branding/`; Vite excludes the local `house_icon.png` from web builds and installers.
 - **Settings → Administration → Choose local icon** accepts a PNG, JPEG, or WebP file up to 4 MB.
-- The override is stored in local browser/WebView storage, separate from `ProjectSnapshot`, SQLite, project JSON backups, and GitHub Releases.
+- The override is stored in local browser/WebView storage, separate from `ProjectSnapshot`, SQLite, project backups, and GitHub Releases.
 - Resetting local storage or choosing **Use neutral icon** restores the neutral icon.
 
 Windows embeds an executable icon at build time. A local override changes the

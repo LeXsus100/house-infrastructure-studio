@@ -39,6 +39,7 @@ AGENTS.md
 public/house_icon.png
 house_icon.png
 start-house-studio.bat
+start-documentation.bat
 
 # Tauri/Rust generated binaries and signing material
 src-tauri/target/

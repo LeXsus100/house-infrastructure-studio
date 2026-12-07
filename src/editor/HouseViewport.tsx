@@ -3,10 +3,13 @@ import { Canvas, type ThreeEvent, useFrame, useLoader, useThree } from '@react-t
 import { Edges, GizmoHelper, GizmoViewport, Grid, Html, Line, OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, MOUSE, Quaternion, SRGBColorSpace, TextureLoader, Vector3, type Group, type Object3D } from 'three';
 import type { Device, DevicePort, DeviceType, ProjectSnapshot, Selection, ServiceCategory, ToolMode, Vec2, Vec3, ViewMode, Wall } from '../../shared/types';
-import { ceilingRouteHeight, devicePlanObstacle, deviceRouteEndpointWorldPosition, deviceSafeTerminalLead, distance3, floorRouteHeight, gradeRoutePlaneSurfaces, isAutomaticRoutePoint, mmToM, mToMm, nearestEndpoint, openingPlanGeometry, pointInPolygon, preferredDirectPlaneRoute, preferSharedWallRoute, projectWallDrawingHitToCenterline, roundedRoutePoints, routeDeviceClearanceConflicts, routeDisplayDiameterMm, routeSegmentAvoidsOpenings, routeSegmentCrossesDeviceBody, routeSegmentDetourDevices, routeSurfaceBounds, routeUsesTubeRendering, shortestWallRoute, simplifyRoutePoints, snapPoint, wallDrawingSnap, wallLength, wallLocalToWorld, wallRenderEndProfiles, wallRenderIntersectionCuts, wallServiceDepthMm, worldToWallLocal, type WallDrawingSnapResult, type WallRenderIntersectionCut } from '../lib/geometry';
-import { WALL_PRISM_TRIANGLE_INDICES, wallPrismVerticesMm, type WallPrismBoundsMm } from '../lib/wallMesh';
+import { wallCoreEndProfiles, ceilingRouteHeight, devicePlanObstacle, deviceRouteEndpointWorldPosition, deviceSafeTerminalLead, distance3, floorRouteHeight, gradeRoutePlaneSurfaces, isAutomaticRoutePoint, mmToM, mToMm, nearestEndpoint, openingPlanGeometry, pointInPolygon, preferredDirectPlaneRoute, preferSharedWallRoute, projectWallDrawingHitToCenterline, roundedRoutePoints, routeDeviceClearanceConflicts, routeDisplayDiameterMm, routeSegmentAvoidsOpenings, routeSegmentCrossesDeviceBody, routeSegmentDetourDevices, routeSurfaceBounds, routeUsesTubeRendering, shortestWallRoute, simplifyRoutePoints, snapPoint, wallDrawingSnap, wallLength, wallLocalToWorld, wallRenderEndProfiles, wallRenderIntersectionCuts, wallServiceDepthMm, worldToWallLocal, type WallDrawingSnapResult, type WallRenderIntersectionCut } from '../lib/geometry';
+import { WALL_PRISM_TRIANGLE_INDICES, wallPrismVerticesMm, wallPrismSlices, type WallPrismBoundsMm } from '../lib/wallMesh';
+import { wallCoreObstacles, wallLiningVerticesMm, type CoreObstacle } from '../lib/wallLining';
 import { buildPolylinePath, routeDirectionMarkerDistances, samplePolylinePath } from '../lib/polyline';
 import { effectiveRiserDiameterMm, riserRouteGroups, riserRouteSlots } from '../lib/riser';
+import { ColumnBaseGeometry } from './ColumnGeometry';
+import { Color } from 'three';
 import { RackModel3D } from './RackModel3D';
 import { RoutePortDialog } from '../components/RoutePortDialog';
 import { routeEndpointDirectionsCoherent, routeFlowFromEndpointPorts, type RouteEndpointRole } from '../lib/ports';
@@ -16,6 +19,9 @@ import type { PhotoCategory } from '../../shared/types';
 import { useI18n } from '../lib/i18n';
 import { clipRouteToRoom } from '../lib/roomIsolation';
 import { formatMeasurementLabel } from '../lib/measurement';
+import { openingHoverWallId } from '../lib/openingPlacement';
+import { buildRoomDrawingPlan, detectedRoomAt, snapRoomPoint } from '../lib/roomDrawing';
+import { DraftingCursor } from './DraftingCursor';
 
 export type ViewCommand = 'reset' | 'fit-house' | 'fit-selection' | 'focus-point' | 'top' | 'front' | 'rear' | 'left' | 'right' | 'iso';
 
@@ -51,7 +57,8 @@ interface Props {
   routeService: ServiceCategory;
   onSelect: (selection: Selection | null, additive?: boolean) => void;
   onCreateWall: (start: Vec2, end: Vec2) => void;
-  onCreateRoom: (boundary: Vec2[]) => void;
+  onCreateRoom: (boundary: Vec2[], wallIds?: string[]) => void;
+  onCreateColumn?: (points: Vec2[]) => void;
   onCreateStaircase: (path: Vec3[]) => void;
   onPlaceDevice: (position: Vec3, wallId?: string, wallSide?: Device['wallSide']) => void;
   onCreateRoute: (points: Vec3[], wallIds: string[], sourceDeviceId?: string, destinationDeviceId?: string, sourcePortId?: string, destinationPortId?: string) => boolean;
@@ -113,12 +120,28 @@ function closestPointOnPolyline(points: Vec3[], target: Vec3): Vec3 {
   return { x: Math.round(closest.x), y: Math.round(closest.y), z: Math.round(closest.z) };
 }
 
-function CameraRig({ command, project, selection, onAzimuth, fastZoom, twoDView }: { command: Props['viewCommand']; project: ProjectSnapshot; selection: Selection | null; onAzimuth: (angle: number) => void; fastZoom: boolean; twoDView: boolean }) {
+function CameraRig({ command, project, selection, onAzimuth, fastZoom, twoDView, activeFloorId }: { command: Props['viewCommand']; project: ProjectSnapshot; selection: Selection | null; onAzimuth: (angle: number) => void; fastZoom: boolean; twoDView: boolean; activeFloorId: string }) {
   const controls = useRef<any>(null);
   const { camera } = useThree();
   const lastNonce = useRef(-1);
+  const lastCamera = useRef<typeof camera | null>(null);
+  const lastFloor = useRef(activeFloorId);
+  const lastElevation = useRef(project.floors.find((floor) => floor.id === activeFloorId)?.elevationMm ?? 0);
   useEffect(() => {
-    if (!controls.current || lastNonce.current === command.nonce) return; lastNonce.current = command.nonce;
+    if (!controls.current) return;
+    const elevation = project.floors.find((floor) => floor.id === activeFloorId)?.elevationMm ?? 0;
+    const levelChanged = lastFloor.current !== activeFloorId;
+    const cameraChanged = lastCamera.current !== camera;
+    if (twoDView && levelChanged && !cameraChanged && lastNonce.current === command.nonce) {
+      const target = controls.current.target.clone(); target.y += mmToM(elevation - lastElevation.current);
+      const distance = Math.max(5, camera.position.distanceTo(controls.current.target));
+      camera.up.set(0, 0, -1); camera.position.set(target.x, target.y + distance, target.z); camera.lookAt(target);
+      controls.current.target.copy(target); controls.current.update();
+      lastFloor.current = activeFloorId; lastElevation.current = elevation; return;
+    }
+    lastFloor.current = activeFloorId; lastElevation.current = elevation;
+    if (!cameraChanged && lastNonce.current === command.nonce) return;
+    lastCamera.current = camera; lastNonce.current = command.nonce;
     let target = new Vector3(0, 1.2, 0); let radius = 12;
     const points = project.walls.flatMap((wall) => [wall.start, wall.end]);
     const floorElevations = project.floors.map((floor) => floor.elevationMm);
@@ -149,7 +172,7 @@ function CameraRig({ command, project, selection, onAzimuth, fastZoom, twoDView 
     camera.up.set(0, effectiveCommand === 'top' ? 0 : 1, effectiveCommand === 'top' ? -1 : 0);
     camera.position.copy(target.clone().add(vectors[effectiveCommand])); camera.lookAt(target);
     controls.current.target.copy(target); controls.current.update();
-  }, [camera, command.nonce, command.command, project, selection, twoDView]);
+  }, [camera, command.nonce, command.command, project, selection, twoDView, activeFloorId]);
   return <OrbitControls ref={controls} makeDefault enableDamping dampingFactor={.08} screenSpacePanning onChange={() => controls.current && onAzimuth(controls.current.getAzimuthalAngle())}
     enableRotate={!twoDView} mouseButtons={{ LEFT: -1 as never, MIDDLE: MOUSE.PAN, RIGHT: twoDView ? MOUSE.PAN : MOUSE.ROTATE }} zoomSpeed={fastZoom ? 3.2 : 1} minDistance={.6} maxDistance={180} />;
 }
@@ -225,11 +248,12 @@ function VolumetricRoute({ points, diameterMm, color, dashed, dashSize, gapSize,
   </group>;
 }
 
-function BlueprintPlane({ floor, displayElevationMm }: { floor: ProjectSnapshot['floors'][number]; displayElevationMm: number }) {
+function BlueprintPlane({ floor, displayElevationMm, opacity, tint = '#ffffff', order = -2 }: { floor: ProjectSnapshot['floors'][number]; displayElevationMm: number; opacity?: number; tint?: string; order?: number }) {
   const blueprint = floor.blueprint!; const texture = useLoader(TextureLoader, blueprint.dataUrl); texture.colorSpace = SRGBColorSpace;
   const width = mmToM(blueprint.naturalWidth * blueprint.scaleMmPerPixel); const height = mmToM(blueprint.naturalHeight * blueprint.scaleMmPerPixel);
-  return <mesh raycast={() => null} position={[mmToM(blueprint.offsetXmm), mmToM(displayElevationMm) + .009, mmToM(blueprint.offsetZmm)]} rotation={[-Math.PI / 2, 0, -blueprint.rotationDeg * Math.PI / 180]} renderOrder={-2}>
-    <planeGeometry args={[width, height]} /><meshBasicMaterial map={texture} transparent opacity={blueprint.opacity} side={DoubleSide} depthWrite={false} />
+  const alpha = opacity ?? blueprint.opacity;
+  return <mesh raycast={() => null} position={[mmToM(blueprint.offsetXmm), mmToM(displayElevationMm) + .009, mmToM(blueprint.offsetZmm)]} rotation={[-Math.PI / 2, 0, -blueprint.rotationDeg * Math.PI / 180]} renderOrder={order}>
+    <planeGeometry args={[width, height]} /><meshBasicMaterial map={texture} color={tint} transparent={alpha < 1} opacity={alpha} side={DoubleSide} depthWrite={alpha >= 1} />
   </mesh>;
 }
 
@@ -344,16 +368,16 @@ function BlinkingDeviceMarker({ size }: { size: [number, number, number] }) {
   return <group ref={marker}><mesh><boxGeometry args={[size[0] + .09, size[1] + .09, size[2] + .09]} /><meshBasicMaterial color="#ff334c" wireframe transparent opacity={.9} depthTest depthWrite={false} /></mesh></group>;
 }
 
-function WallPrismGeometry({ includeStartFace = true, includeEndFace = true, ...props }: WallPrismBoundsMm & { includeStartFace?: boolean; includeEndFace?: boolean }) {
+function WallPrismGeometry({ includeStartFace = true, includeEndFace = true, coreObstacles, ...props }: WallPrismBoundsMm & { includeStartFace?: boolean; includeEndFace?: boolean; coreObstacles?: CoreObstacle[] }) {
   const geometry = useMemo(() => {
-    const values = wallPrismVerticesMm(props).map(mmToM);
+    const values = (coreObstacles ? wallLiningVerticesMm(props, coreObstacles) : wallPrismVerticesMm(props)).map(mmToM);
     const result = new BufferGeometry(); result.setAttribute('position', new Float32BufferAttribute(values, 3));
-    result.setIndex([
+    if (!coreObstacles) result.setIndex([
       ...WALL_PRISM_TRIANGLE_INDICES.slice(0, 24),
       ...(includeStartFace ? WALL_PRISM_TRIANGLE_INDICES.slice(24, 30) : []),
       ...(includeEndFace ? WALL_PRISM_TRIANGLE_INDICES.slice(30, 36) : [])
     ]); result.computeVertexNormals(); result.computeBoundingBox(); result.computeBoundingSphere(); return result;
-  }, [includeEndFace, includeStartFace, props.startNegativeX, props.startPositiveX, props.endNegativeX, props.endPositiveX, props.bottomY, props.topY, props.negativeDepth, props.positiveDepth]);
+  }, [coreObstacles, includeEndFace, includeStartFace, props.startNegativeX, props.startPositiveX, props.endNegativeX, props.endPositiveX, props.bottomY, props.topY, props.negativeDepth, props.positiveDepth]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return <primitive object={geometry} attach="geometry" />;
 }
@@ -393,12 +417,18 @@ export function HouseViewport(props: Props) {
   const [draftDeviceIds, setDraftDeviceIds] = useState<Array<string | undefined>>([]);
   const [draftPortIds, setDraftPortIds] = useState<Array<string | undefined>>([]);
   const [hover, setHover] = useState<Vec3 | null>(null);
+  const [hoverSurfaceNormal,setHoverSurfaceNormal]=useState<Vec3>({x:0,y:1,z:0});
+  const [roomManualStart,setRoomManualStart]=useState(false);
   const [wallSnapResult, setWallSnapResult] = useState<WallDrawingSnapResult | null>(null);
   const [wallLengthDraft, setWallLengthDraft] = useState('');
   const [fastZoom, setFastZoom] = useState(false);
   const [pendingPortDevice, setPendingPortDevice] = useState<{ device: Device; role: RouteEndpointRole; firstPortDirection?: DevicePort['direction']; allowedPortIds?: string[] }>();
   const [pendingPortError, setPendingPortError] = useState<string>();
   const [pendingCreatedPort, setPendingCreatedPort] = useState<{ deviceId: string; portId: string }>();
+  const [markerColor,setMarkerColor]=useState('#45d99a');
+  useEffect(()=>{const update=()=>{const css=getComputedStyle(document.documentElement);const color=new Color(css.getPropertyValue('--accent').trim());const hsl={h:0,s:0,l:0};color.getHSL(hsl,SRGBColorSpace);color.setHSL(hsl.h,.95,document.documentElement.dataset.theme==='light'?.36:.58,SRGBColorSpace);setMarkerColor('#'+color.getHexString());};update();const observer=new MutationObserver(update);observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-palette']});return()=>observer.disconnect();},[]);
+  const [hoveredOpeningWall,setHoveredOpeningWall]=useState<string>();
+  const openingPlacementActive = props.tool === 'structure' && ['door-opening', 'window-opening'].includes(props.placementType?.id ?? '');
   const [measurementPicker, setMeasurementPicker] = useState<MeasurementPickerState>();
   const [measurementReferences, setMeasurementReferences] = useState<string[]>([]);
   const dragStart = useRef<{ x: number; y: number } | null>(null); const dragged = useRef(false); const suppressClick = useRef(false); const compassRose = useRef<HTMLSpanElement>(null); const viewportElement = useRef<HTMLDivElement>(null);
@@ -408,6 +438,7 @@ export function HouseViewport(props: Props) {
   const selectedWallId = props.selection?.type === 'wall' ? props.selection.ids[0] : undefined;
   const categoryMap = useMemo(() => new Map(props.project.categories.map((category) => [category.serviceCategory, category])), [props.project.categories]);
   const wallMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wall])), [props.project.walls]);
+  const roomDrawingPlan = useMemo(()=>buildRoomDrawingPlan(props.tool==='room'?props.project.walls.filter(w=>w.floorId===floor.id&&!w.hidden):[]),[props.project.walls,props.tool,floor.id]);
   const floorMap = useMemo(() => new Map(props.project.floors.map((item) => [item.id, item])), [props.project.floors]);
   const deviceTypeMap = useMemo(() => new Map(props.project.deviceTypes.map((item) => [item.id, item])), [props.project.deviceTypes]);
   const deviceMap = useMemo(() => new Map(props.project.devices.map((item) => [item.id, item])), [props.project.devices]);
@@ -416,9 +447,11 @@ export function HouseViewport(props: Props) {
     props.project.devices.forEach((device) => { if (device.wallId) { const devices = indexed.get(device.wallId); if (devices) devices.push(device); else indexed.set(device.wallId, [device]); } });
     return indexed;
   }, [props.project.devices]);
-  const wallIntersectionCutsMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wallRenderIntersectionCuts(wall, props.project.walls)])), [props.project.walls]);
-  const wallPartsMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wallParts(wall, wallDevices.get(wall.id) ?? [], wallIntersectionCutsMap.get(wall.id) ?? [])])), [props.project.walls, wallDevices, wallIntersectionCutsMap]);
+  const wallPartsMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wallParts(wall, wallDevices.get(wall.id) ?? [], [])])), [props.project.walls, wallDevices]);
   const wallJoinMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wallRenderEndProfiles(wall, props.project.walls)])), [props.project.walls]);
+  const wallCoreJoinMap = useMemo(() => new Map(props.project.walls.map((wall) => [wall.id, wallCoreEndProfiles(wall, props.project.walls)])), [props.project.walls]);
+  const wallLiningObstacleMap = useMemo(() => new Map(props.project.walls.filter((wall) => wall.liningLeftMm || wall.liningRightMm).map((wall) => [wall.id, [...wallCoreObstacles(wall, props.project.walls),...wallCoreObstacles(wall,props.project.walls,true,true)]])), [props.project.walls]);
+  const wallCoreTrimMap = useMemo(()=>new Map(props.project.walls.map((wall)=>[wall.id,wallCoreObstacles(wall,props.project.walls,true)])),[props.project.walls]);
   const updateCompassAzimuth = useCallback((angle: number) => {
     if (compassRose.current) compassRose.current.style.transform = `rotate(${angle}rad)`;
   }, []);
@@ -453,9 +486,16 @@ export function HouseViewport(props: Props) {
 
   const shouldIgnoreClick = () => { if (!suppressClick.current) return false; suppressClick.current = false; return true; };
   const snap = (point: Vec3, disabled = false, gridDisabled = false): Vec3 => {
-    const usesArchitecturalSnap = props.tool === 'wall' || props.tool === 'structure';
+    const usesArchitecturalSnap = props.tool === 'wall' || props.tool === 'structure' || props.tool === 'room';
     if (disabled) { if (usesArchitecturalSnap) setWallSnapResult(null); return point; }
     let horizontal = { x: point.x, z: point.z };
+    if(props.tool==='room'){
+      const closing=draft.length>=3&&Math.hypot(point.x-draft[0].x,point.z-draft[0].z)<=180;
+      const result=closing?{point:{x:draft[0].x,z:draft[0].z},kind:'corner' as const}:props.project.preferences.snapToEndpoints?snapRoomPoint(roomDrawingPlan,horizontal):undefined;
+      if(result){setWallSnapResult(result);return {...point,...result.point};}
+      if(props.project.preferences.snapToGrid&&!gridDisabled){horizontal=snapPoint(horizontal,props.project.preferences.gridSizeMm);setWallSnapResult({point:horizontal,kind:'grid'});}else setWallSnapResult(null);
+      return {...point,...horizontal};
+    }
     if (usesArchitecturalSnap) {
       const floorWalls = props.project.walls.filter((wall) => wall.floorId === floor.id && !wall.hidden);
       const structureStart = props.placementType?.id === 'staircase' && draft.length ? draft[draft.length - 1] : undefined;
@@ -471,9 +511,10 @@ export function HouseViewport(props: Props) {
     return { ...point, ...horizontal };
   };
   const eventPoint = (event: ThreeEvent<PointerEvent | MouseEvent>, wallId?: string): Vec3 => {
+    if(props.tool==='room')setRoomManualStart(event.nativeEvent.shiftKey);
     let rawPoint = { x: mToMm(event.point.x), y: mToMm(event.point.y) - floor.elevationMm, z: mToMm(event.point.z) };
-    if (props.photoPlacementActive || props.tool === 'measure') return rawPoint;
-    if (wallId && (props.tool === 'device' || props.tool === 'container')) return rawPoint;
+    if (props.photoPlacementActive || props.tool === 'measure') return props.tool==='measure' && props.projection==='orthographic' ? {...rawPoint,y:0} : rawPoint;
+    if (props.tool === 'device' || props.tool === 'container') return rawPoint;
     if (wallId && (props.tool === 'wall' || props.tool === 'structure') && !event.nativeEvent.shiftKey) {
       const pointedWall = wallMap.get(wallId);
       if (pointedWall) rawPoint = projectWallDrawingHitToCenterline(pointedWall, rawPoint);
@@ -486,6 +527,16 @@ export function HouseViewport(props: Props) {
       if (wall) { const local = worldToWallLocal(wall, point); const side: -1 | 1 = local.depthMm < 0 ? -1 : 1; return wallLocalToWorld(wall, Math.max(0, Math.min(wallLength(wall), local.distanceAlongMm)), Math.max(0, Math.min(wall.heightMm, local.heightMm)), wallServiceDepthMm(wall, side)); }
     }
     return props.tool === 'wall' || props.tool === 'room' ? { ...point, y: 0 } : point;
+  };
+  const updateSceneHover=(event:ThreeEvent<PointerEvent>,wallId?:string)=>{
+    event.stopPropagation();
+    const point=eventPoint(event,wallId);
+    if(props.tool==='device'||props.tool==='container'){
+      const normal=event.face?.normal.clone().transformDirection(event.object.matrixWorld)??new Vector3(0,1,0);
+      setHoverSurfaceNormal({x:normal.x,y:normal.y,z:normal.z});
+    }
+    setHoveredOpeningWall(openingPlacementActive?(wallId??openingHoverWallId({x:mToMm(event.point.x),z:mToMm(event.point.z)},props.project.walls,floor.id)):undefined);
+    setHover(point);props.onStatus(point);
   };
   const measurementTarget = (identity: { kind: Exclude<MeasurementTargetKind, 'structure'>; id: string }, worldPoint: Vector3): MeasurementTarget | undefined => {
     const rawPoint = { x: mToMm(worldPoint.x), y: mToMm(worldPoint.y) - floor.elevationMm, z: mToMm(worldPoint.z) };
@@ -523,6 +574,7 @@ export function HouseViewport(props: Props) {
   };
   const openMeasurementPicker = (event: ThreeEvent<MouseEvent | PointerEvent>, fallback?: { kind: Exclude<MeasurementTargetKind, 'structure'>; id: string }) => {
     event.stopPropagation();
+    if(props.projection==='orthographic'){chooseMeasurementTarget({key:'plan',kind:'floor',label:floor.name,point:{x:mToMm(event.point.x),y:0,z:mToMm(event.point.z)}});return;}
     const targets: MeasurementTarget[] = []; const seen = new Set<string>();
     const append = (identity: { kind: Exclude<MeasurementTargetKind, 'structure'>; id: string } | undefined, point: Vector3) => {
       if (!identity) return; const target = measurementTarget(identity, point); if (!target || seen.has(target.key)) return;
@@ -555,10 +607,15 @@ export function HouseViewport(props: Props) {
   };
   const clickScene = (event: ThreeEvent<MouseEvent>, wallId?: string) => {
     event.stopPropagation(); if (shouldIgnoreClick()) return;
+    if(props.tool==='device'&&!props.placementType){props.onNotice(t('Choose a device or furniture item first.'));return;}
     if (props.tool === 'measure') { openMeasurementPicker(event, wallId ? { kind: 'wall', id: wallId } : { kind: 'floor', id: floor.id }); return; }
     const point = eventPoint(event, wallId);
     if (props.photoPlacementActive) { props.onPlacePhotoMarker?.(point); return; }
     if (props.tool === 'select') { props.onSelect(null); return; }
+    if(props.tool==='structure' && props.placementType?.id==='column' && props.placementType.polygonSides){
+      if(draft.length>=3 && Math.hypot(point.x-draft[0].x,point.z-draft[0].z)<180){props.onCreateColumn?.(draft.map(p=>({x:p.x,z:p.z})));clearDraft();}
+      else setDraft(items=>[...items,{...point,y:0}]);return;
+    }
     if (props.tool === 'structure' && props.placementType?.id === 'staircase') {
       if (!draft.length) { setDraft([point]); props.onNotice('Staircase start set. Ctrl-click intermediate corners, then click the final point without Ctrl.'); }
       else if (event.nativeEvent.ctrlKey || event.nativeEvent.metaKey) { setDraft((items) => [...items, point]); props.onNotice('Staircase corner added. Keep Ctrl pressed for more corners, or click once to finish.'); }
@@ -567,7 +624,13 @@ export function HouseViewport(props: Props) {
     }
     if (props.tool === 'device' || props.tool === 'structure' || props.tool === 'container') { props.onPlaceDevice(point, wallId, pointedWallSide(event, wallId)); return; }
     if (props.tool === 'wall') { if (!draft.length) setDraft([point]); else { props.onCreateWall(draft[0], point); clearDraft(); } }
-    else if (props.tool === 'room') setDraft((items) => [...items, point]);
+    else if (props.tool === 'room') {
+      const raw={x:mToMm(event.point.x),z:mToMm(event.point.z)};
+      const detected=!draft.length&&!event.nativeEvent.shiftKey&&!snapRoomPoint(roomDrawingPlan,raw)?detectedRoomAt(roomDrawingPlan,raw):undefined;
+      if(detected){props.onCreateRoom(detected.boundary,detected.wallIds);clearDraft();}
+      else if(draft.length>=3&&Math.hypot(point.x-draft[0].x,point.z-draft[0].z)<5){props.onCreateRoom(draft.map(({x,z})=>({x,z})));clearDraft();}
+      else if(!draft.length||distance3(draft[draft.length-1],point)>2)setDraft((items)=>[...items,point]);
+    }
     else if (props.tool === 'route') {
       if (props.routeKind === 'junction') { props.onCreateRouteJunction(point, undefined, wallId); return; }
       if (props.routeKind === 'transition') { props.onPlaceDevice(point, wallId); return; }
@@ -754,14 +817,15 @@ export function HouseViewport(props: Props) {
   }, [pendingCreatedPort, props.project.devices]);
   const handleDeviceClick = (event: ThreeEvent<MouseEvent>, device: Device) => {
     if (shouldIgnoreClick()) { event.stopPropagation(); return; }
+    if(props.tool==='room'){event.stopPropagation();if(device.floorId===floor.id)clickScene(event);return;}
     if (props.photoPlacementActive) { event.stopPropagation(); props.onPlacePhotoMarker?.(eventPoint(event, device.wallId)); return; }
     if (props.tool === 'measure') { openMeasurementPicker(event, { kind: 'device', id: device.id }); return; }
     if (props.tool === 'route') {
       event.stopPropagation();
       if (props.routeKind === 'junction') { props.onNotice('Click a route segment to split it, or click a wall/floor for a standalone junction.'); return; }
-      if (props.routeKind === 'transition') { props.onNotice('Place a floor transition on the plan, then choose an adjacent level.'); return; }
+      if (props.routeKind === 'transition') { if(device.typeId==='chimney'){props.onPlaceDevice({x:device.position.x,y:0,z:device.position.z});return;} props.onNotice('Place a floor transition on the plan, then choose an adjacent level.'); return; }
       const type = props.project.deviceTypes.find((item) => item.id === device.typeId);
-      if (type?.family === 'structure') { if (device.typeId === 'column' && draft.length) { addRoutePoint(eventPoint(event), 'shaft'); props.onNotice('Column control point added to the concealed route.'); return; } props.onNotice('Routes connect technical service points; only a column may be used as an intermediate shaft.'); return; }
+      if (type?.family === 'structure') { if (['column','chimney'].includes(device.typeId) && draft.length) { addRoutePoint(eventPoint(event), 'shaft'); props.onNotice('Column control point added to the concealed route.'); return; } props.onNotice('Routes connect technical service points; only a column may be used as an intermediate shaft.'); return; }
       if (device.floorId !== floor.id && !device.accessibleFloorIds?.includes(floor.id)) { props.onNotice('Start a separate route on that floor and join both routes through a floor transition.'); return; }
       const allowedPortIds = type?.family === 'transition' ? device.ports.filter((item) => item.name === floor.name).map((item) => item.id) : undefined;
       const sourceDevice = props.project.devices.find((item) => item.id === draftDeviceIds[0]); const sourcePort = sourceDevice?.ports.find((item) => item.id === draftPortIds[0]);
@@ -784,6 +848,7 @@ export function HouseViewport(props: Props) {
     const sortedFloors = [...props.project.floors].sort((a, b) => a.elevationMm - b.elevationMm); const activeIndex = sortedFloors.findIndex((item) => item.id === floor.id);
     return new Set([sortedFloors[activeIndex - 1]?.id, sortedFloors[activeIndex + 1]?.id].filter((id): id is string => !!id));
   }, [floor.id, props.project.floors]);
+  const adjacentImages = props.showAdjacentBlueprint ? props.project.floors.filter((item) => adjacentFloorIds.has(item.id) && item.blueprint?.visible && item.blueprint.opacity > 0) : [];
   const xray = props.viewMode === 'xray'; const lightScene = props.sceneTheme === 'light';
   const wallPlacementActive = !!props.placementType && (props.tool === 'device' || props.tool === 'structure')
     && (props.placementType.defaultAssociation === 'wall' || ['door-opening', 'window-opening'].includes(props.placementType.id));
@@ -800,25 +865,29 @@ export function HouseViewport(props: Props) {
     return [{ route, displayFragments }];
   }), [floor.id, floorMap, props.project.preferences.routeBendRadiusMm, props.project.routes, props.showAllFloors, props.suppressRoutes, props.viewMode, props.visibleRouteIds, props.visibleServices, selectedRoom, selectedWallId, wallMap]);
   const drawingHover = typedWallEnd ?? hover;
-  const wallSnapLabel = wallSnapResult?.kind === 'corner' ? t('Corner snap') : wallSnapResult?.kind === 'wall' ? t('Wall snap') : wallSnapResult?.kind === 'grid' ? t('Grid snap') : wallSnapResult?.kind === 'perpendicular' ? t('Perpendicular 90°') : wallSnapResult?.kind === 'cardinal' ? (Math.abs(wallSnapResult.guideDirection?.x ?? 0) > .8 ? t('East / West axis') : t('North / South axis')) : undefined;
+  const cursorPoint=props.tool==='wall'?drawingHover:hover;
+  const cursorNormal=props.tool==='device'||props.tool==='container'?hoverSurfaceNormal:{x:0,y:1,z:0};
+  const roomPreview=props.tool==='room'&&!draft.length&&!roomManualStart&&hover?detectedRoomAt(roomDrawingPlan,hover):undefined;
+  const wallSnapLabel = wallSnapResult?.kind === 'alignment' ? t('Wall alignment') : wallSnapResult?.kind === 'corner' ? t('Corner snap') : wallSnapResult?.kind === 'wall' ? t('Wall snap') : wallSnapResult?.kind === 'grid' ? t('Grid snap') : wallSnapResult?.kind === 'perpendicular' ? t('Perpendicular 90°') : wallSnapResult?.kind === 'cardinal' ? (Math.abs(wallSnapResult.guideDirection?.x ?? 0) > .8 ? t('East / West axis') : t('North / South axis')) : undefined;
   const animateRouteDirection = xray && !props.suppressRouteMotion && props.project.preferences.motionMode === 'animated';
   const animateLightingSelection = !!props.blinkingDeviceIds?.size;
 
-  return <div ref={viewportElement} className={`viewport${props.tool !== 'select' && props.tool !== 'measure' ? ' viewport-creation-tool' : ''}`} aria-label="3D house infrastructure viewport"
+  return <div ref={viewportElement} className={`viewport${props.tool !== 'select' && props.tool !== 'measure' && !pendingPortDevice ? ' viewport-creation-tool' : ''}`} aria-label="3D house infrastructure viewport" data-opening-hover={openingPlacementActive ? hoveredOpeningWall : undefined}
     onWheelCapture={(event) => setFastZoom(event.shiftKey)}
     onPointerDownCapture={(event) => { if (event.button === 0) { dragStart.current = { x: event.clientX, y: event.clientY }; dragged.current = false; } }}
     onPointerMoveCapture={(event) => { if (dragStart.current && Math.hypot(event.clientX - dragStart.current.x, event.clientY - dragStart.current.y) > 6) dragged.current = true; }}
     onPointerUpCapture={() => { if (dragged.current) { suppressClick.current = true; window.setTimeout(() => { suppressClick.current = false; }, 80); } dragStart.current = null; }}
-    onPointerLeave={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX > bounds.left && event.clientX < bounds.right && event.clientY > bounds.top && event.clientY < bounds.bottom) return; dragStart.current = null; setHover(null); setWallSnapResult(null); }}>
+    onPointerLeave={(event) => { setHoveredOpeningWall(undefined); const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX > bounds.left && event.clientX < bounds.right && event.clientY > bounds.top && event.clientY < bounds.bottom) return; dragStart.current = null; setHover(null); setWallSnapResult(null); }}>
     <Canvas dpr={props.snapshotMode ? props.snapshotPixelRatio ?? 5 : [1, 2]} frameloop={animateRouteDirection || animateLightingSelection ? 'always' : 'demand'} shadows={false} gl={{ antialias: true, preserveDrawingBuffer: true }} onPointerMissed={() => props.tool === 'select' && props.onSelect(null)}>
       {props.projection === 'perspective' ? <PerspectiveCamera makeDefault position={[10, 8, 10]} fov={48} near={.05} far={500} /> : <OrthographicCamera makeDefault position={[10, 10, 10]} zoom={60} near={-500} far={500} />}
       <color attach="background" args={[lightScene ? '#f7f8f5' : '#151b1f']} /><ambientLight intensity={lightScene ? 2.5 : xray ? 2.4 : 1.8} /><directionalLight position={[8, 14, 7]} intensity={lightScene ? 1.1 : 1.6} />
-      <CameraRig command={props.viewCommand} project={props.project} selection={props.selection} onAzimuth={updateCompassAzimuth} fastZoom={fastZoom} twoDView={props.projection === 'orthographic'} />
+      <CameraRig activeFloorId={props.activeFloorId} command={props.viewCommand} project={props.project} selection={props.selection} onAzimuth={updateCompassAzimuth} fastZoom={fastZoom} twoDView={props.projection === 'orthographic'} />
       <Grid position={[0, mmToM(floor.elevationMm) + .004, 0]} args={[60, 60]} cellSize={.5} sectionSize={1} cellThickness={props.snapshotMode ? .2 : .35} sectionThickness={props.snapshotMode ? .42 : .8}
         cellColor={props.snapshotMode ? '#e5e9e6' : lightScene ? '#d8ddda' : '#354147'} sectionColor={props.snapshotMode ? '#cfd6d2' : lightScene ? '#aab5b0' : '#5a6870'} fadeDistance={props.snapshotMode ? 32 : 38} fadeStrength={props.snapshotMode ? 2.2 : 1.8} infiniteGrid={false} />
-      {floor.blueprint?.visible && <BlueprintPlane floor={floor} displayElevationMm={floor.elevationMm} />}
+      {adjacentImages.map((item, index) => <BlueprintPlane key={`adjacent-image-${item.id}`} floor={item} displayElevationMm={floor.elevationMm - 2 - index} opacity={Math.min(.3, item.blueprint!.opacity)} tint={item.elevationMm > floor.elevationMm ? '#f5c46b' : '#74c5e8'} order={-4 + index} />)}
+      {floor.blueprint?.visible && <BlueprintPlane floor={floor} displayElevationMm={floor.elevationMm} opacity={adjacentImages.length ? Math.min(.65, floor.blueprint.opacity) : undefined} />}
       {(props.tool !== 'select' || props.photoPlacementActive) && <mesh userData={{ floorId: floor.id }} position={[0, mmToM(floor.elevationMm) - .012, 0]} rotation={[-Math.PI / 2, 0, 0]} onClick={clickScene} onDoubleClick={finishMultiPoint}
-        onPointerMove={(event) => { const point = eventPoint(event); setHover(point); props.onStatus(point); }}>
+        onPointerMove={(event) => updateSceneHover(event)}>
         <planeGeometry args={[200, 200]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>}
 
@@ -832,6 +901,7 @@ export function HouseViewport(props: Props) {
         const wallFloor = floorMap.get(wall.floorId)!; const length = wallLength(wall); const angle = -Math.atan2(wall.end.z - wall.start.z, wall.end.x - wall.start.x);
         const selected = props.selection?.type === 'wall' && props.selection.ids.includes(wall.id); const joins = wallJoinMap.get(wall.id) ?? { start: { negativeDepthMm: 0, positiveDepthMm: 0, kind: 'square' as const }, end: { negativeDepthMm: 0, positiveDepthMm: 0, kind: 'square' as const } }; const parts = wallPartsMap.get(wall.id)!; const wholeWallPart = wallRenderPart(0, length, 0, wall.heightMm); const openingDevices = wallDevices.get(wall.id) ?? [];
         const total = wall.structuralThicknessMm + wall.liningLeftMm + wall.liningRightMm;
+        const coreJoins = wallCoreJoinMap.get(wall.id)!;
         const layers = [
           { id: 'core', thickness: wall.structuralThicknessMm, depth: (wall.liningLeftMm - wall.liningRightMm) / 2, color: '#b8bfbd' },
           ...(wall.liningLeftMm ? [{ id: 'left-lining', thickness: wall.liningLeftMm, depth: -total / 2 + wall.liningLeftMm / 2, color: '#f1f2ef' }] : []),
@@ -844,7 +914,8 @@ export function HouseViewport(props: Props) {
           endPositiveX: part.end - length / 2 + (part.end >= length ? wallProfileOffset(joins.end, positiveDepth, total / 2) : 0),
           bottomY: part.centerY - part.height / 2, topY: part.centerY + part.height / 2, negativeDepth, positiveDepth
         });
-        const xrayOpacity = selected ? .13 : .055;
+        const openingHovered = openingPlacementActive && hoveredOpeningWall === wall.id;
+        const xrayOpacity = openingHovered ? .025 : selected ? .13 : .055;
         const handleWallClick = (event: ThreeEvent<MouseEvent | PointerEvent>) => {
           if (shouldIgnoreClick()) { event.stopPropagation(); return; }
           if (props.photoPlacementActive) return clickScene(event as ThreeEvent<MouseEvent>, wall.id);
@@ -878,7 +949,7 @@ export function HouseViewport(props: Props) {
         };
         return <group key={wall.id} userData={{ wallId: wall.id }} position={[mmToM((wall.start.x + wall.end.x) / 2), mmToM(wallFloor.elevationMm), mmToM((wall.start.z + wall.end.z) / 2)]} rotation={[0, angle, 0]}
           onClick={props.photoPlacementActive || props.tool !== 'select' || xray ? handleWallClick : undefined}
-          onPointerMove={props.tool === 'wall' || props.tool === 'structure' || props.tool === 'measure' ? (event) => { event.stopPropagation(); const point = eventPoint(event, wall.id); setHover(point); props.onStatus(point); } : undefined}
+          onPointerMove={props.tool === 'wall' || props.tool === 'room' || props.tool === 'structure' || props.tool === 'device' || props.tool === 'container' || props.tool === 'measure' ? (event) => updateSceneHover(event,wall.id) : undefined}
           onDoubleClick={(event) => (props.tool === 'route' || props.tool === 'room') && finishMultiPoint(event, wall.id)}>
           {xray
             ? <>{parts.map((part, index) => <mesh key={`xray-${index}`} renderOrder={-1000 + wallIndex} onClick={props.photoPlacementActive || props.tool !== 'select' ? handleWallClick : undefined}>
@@ -889,10 +960,12 @@ export function HouseViewport(props: Props) {
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
               <Edges color={selected ? '#4ce1a1' : '#91a1a8'} threshold={15} transparent opacity={selected ? .65 : .28} depthTest renderOrder={1000 + wallIndex} />
             </mesh><WallOpeningXrayEdges wall={wall} devices={openingDevices} totalThicknessMm={total} color={selected ? '#4ce1a1' : '#91a1a8'} opacity={selected ? .65 : .38} renderOrder={1001 + wallIndex} /></>
-            : parts.flatMap((part, index) => layers.map((layer) => <mesh key={`${index}-${layer.id}`} onClick={props.photoPlacementActive || props.tool !== 'select' ? handleWallClick : undefined}>
-              <WallPrismGeometry {...prism(part, layer.negativeDepth, layer.positiveDepth)} />
-              <meshStandardMaterial color={selected ? '#4ce1a1' : layer.color} roughness={.95} flatShading />
-            </mesh>))}
+            : parts.flatMap((part, index) => layers.flatMap((layer) => wallPrismSlices({startNegativeX:part.start-length/2,startPositiveX:part.start-length/2,endNegativeX:part.end-length/2,endPositiveX:part.end-length/2,bottomY:part.centerY-part.height/2,topY:part.centerY+part.height/2,negativeDepth:layer.negativeDepth,positiveDepth:layer.positiveDepth},layer.id==='core'?coreJoins:joins,layer.id==='core'?wall.structuralThicknessMm/2:total/2,layer.id==='core'?layer.depth:0,part.start<=0,part.end>=length).map((slice,sliceIndex) => <mesh key={`${index}-${layer.id}-${sliceIndex}`} onClick={props.photoPlacementActive || props.tool !== 'select' ? handleWallClick : undefined}>
+              <WallPrismGeometry coreObstacles={layer.id === 'core' ? wallCoreTrimMap.get(wall.id) : wallLiningObstacleMap.get(wall.id)} {...slice} />
+              {openingHovered
+                ? <meshBasicMaterial key="opening-preview" color={layer.color} transparent opacity={.12} depthWrite={false} toneMapped={false} />
+                : <meshStandardMaterial key="solid-wall" color={selected ? '#4ce1a1' : layer.color} roughness={.95} flatShading />}
+            </mesh>)))}
           {!xray && props.tool === 'select' && parts.map((part, index) => <mesh key={`selection-hit-${index}`} position={[mmToM(part.center - length / 2), mmToM(part.centerY), 0]} onClick={handleWallClick}>
             <boxGeometry args={[mmToM(part.width + 4), mmToM(part.height + 4), mmToM(total + 4)]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
           </mesh>)}
@@ -916,13 +989,13 @@ export function HouseViewport(props: Props) {
         const deviceFloor = floorMap.get(device.floorId)!; const type = deviceTypeMap.get(device.typeId); const selected = props.selection?.type === 'device' && props.selection.ids.includes(device.id);
         const color = device.displayColor ?? type?.defaultDisplayColor ?? categoryMap.get(device.serviceCategory)?.color ?? '#94a3b8'; const riserGroups = type?.family === 'transition' ? riserRouteGroups(props.project.routes, device.id, device.riserRouteLinks) : []; const effectiveDiameter = type?.family === 'transition' ? effectiveRiserDiameterMm(device.dimensions.width, riserGroups.length) : device.dimensions.width; const size: [number, number, number] = [mmToM(effectiveDiameter), mmToM(device.dimensions.height), mmToM(type?.family === 'transition' ? effectiveDiameter : device.dimensions.depth)];
         const opening = ['door-opening', 'window-opening'].includes(device.typeId); if (opening && xray) return null;
-        const savedShape = device.customProperties.find((item) => item.key === 'Shape')?.value; const shape = savedShape === 'cylinder' ? 'cylinder' : type?.shape;
-        const wallLikeStructure = ['door-opening', 'window-opening', 'column', 'staircase'].includes(device.typeId); const structuralXray = xray && device.serviceCategory === 'structural';
+        const savedShape = device.customProperties.find((item) => item.key === 'Shape')?.value; const shape = savedShape === 'box' ? 'box' : savedShape === 'cylinder' || savedShape === 'polygon' ? 'cylinder' : type?.shape;
+        const wallLikeStructure = ['door-opening', 'window-opening', 'column', 'chimney', 'staircase'].includes(device.typeId); const structuralXray = xray && device.serviceCategory === 'structural';
         const sharedFloorAccess = type?.family === 'transition' && device.floorId !== floor.id && !!device.accessibleFloorIds?.includes(floor.id); const sharedAccessLocalY = mmToM(floor.elevationMm - deviceFloor.elevationMm - device.position.y) + .025; const staircaseTailOnly = shape === 'staircase' && !props.showAllFloors && device.floorId !== floor.id && !!device.accessibleFloorIds?.includes(floor.id);
         return <group key={device.id} userData={{ deviceId: device.id, technicalDevice: device.serviceCategory !== 'structural' }} position={[mmToM(device.position.x), mmToM(deviceFloor.elevationMm + device.position.y), mmToM(device.position.z)]}
-          rotation={[device.rotationDeg.x * Math.PI / 180, device.rotationDeg.y * Math.PI / 180, device.rotationDeg.z * Math.PI / 180]} onClick={(event) => handleDeviceClick(event, device)} onPointerMove={props.tool === 'measure' ? (event) => { event.stopPropagation(); const point = eventPoint(event); setHover(point); props.onStatus(point); } : undefined}>
+          rotation={[device.typeId==='column'?0:device.rotationDeg.x * Math.PI / 180, device.rotationDeg.y * Math.PI / 180, device.typeId==='column'?0:device.rotationDeg.z * Math.PI / 180]} onClick={(event) => handleDeviceClick(event, device)} onPointerMove={props.tool === 'measure' ? (event) => { event.stopPropagation(); const point = eventPoint(event); setHover(point); props.onStatus(point); } : undefined}>
           {type?.family === 'transition' ? <FloorTransitionGeometry device={device} size={size} color={color} xray={xray} project={props.project} /> : device.typeId === 'rack' && device.rackConfiguration ? <RackModel3D configuration={device.rackConfiguration} size={size} xray={false} /> : shape === 'staircase' ? <StaircaseSteps device={device} color={color} xray={structuralXray} tailOnly={staircaseTailOnly} /> : shape === 'solar-panel' ? <SolarPanelGeometry device={device} size={size} color={color} xray={xray} /> : device.typeId === 'junction-box' ? <JunctionBox3D size={size} color={color} selected={selected} /> : <mesh userData={{ deviceId: device.id, technicalDevice: device.serviceCategory !== 'structural' }} renderOrder={0} raycast={structuralXray && props.tool === 'select' ? () => null : undefined}>
-            {shape === 'cylinder' ? <cylinderGeometry args={[size[0] / 2, size[0] / 2, size[1], 20]} /> : shape === 'junction' ? <dodecahedronGeometry args={[Math.max(size[0], size[1], size[2]) * .42, 0]} /> : <boxGeometry args={size} />}
+            {device.typeId==='chimney'||device.customProperties.some(p=>p.key==='Column footprint') ? <ColumnBaseGeometry device={device} /> : shape === 'cylinder' ? <cylinderGeometry args={[size[0] / 2, size[0] / 2, size[1], savedShape === 'polygon' ? Math.max(3,Math.min(32,Number(device.customProperties.find((item)=>item.key==='Polygon sides')?.value)||6)) : 20]} /> : shape === 'junction' ? <dodecahedronGeometry args={[Math.max(size[0], size[1], size[2]) * .42, 0]} /> : <boxGeometry args={size} />}
             {structuralXray ? <meshBasicMaterial color="#9eabb1" transparent opacity={.055} depthTest depthWrite={false} /> : <meshStandardMaterial color={color} wireframe={opening} transparent={opening} opacity={opening ? selected ? .75 : .12 : 1} depthTest emissive={selected || xray ? color : '#000000'} emissiveIntensity={selected ? .35 : xray ? .18 : 0} />}
             {structuralXray && <Edges color="#91a1a8" threshold={15} transparent opacity={.28} />}{shape === 'junction' && <Edges color={lightScene ? '#26363d' : '#e5eef0'} threshold={8} />}
           </mesh>}
@@ -982,16 +1055,19 @@ export function HouseViewport(props: Props) {
       {props.showPhotoMarkers && props.project.photoMarkers.filter((marker) => floorVisible(marker.floorId) && (props.visiblePhotoCategories?.has(marker.category) ?? true)).map((marker) => { const markerFloor = floorMap.get(marker.floorId); if (!markerFloor) return null; return <Html key={marker.id} center position={[mmToM(marker.position.x), mmToM(markerFloor.elevationMm + marker.position.y) + .12, mmToM(marker.position.z)]}><button className="photo-map-marker" title={t('Open attached photos')} aria-label={`${t('Open photos')}: ${marker.title}`} onClick={(event) => { event.stopPropagation(); props.onOpenPhotoMarker?.(marker.id); }}><Camera size={16} /><span>{marker.photos.length}</span></button></Html>; })}
       {props.conflictFocus && floorVisible(props.conflictFocus.floorId) && (() => { const conflictFloor = floorMap.get(props.conflictFocus!.floorId); if (!conflictFloor) return null; const point: [number,number,number] = [mmToM(props.conflictFocus.point.x), mmToM(conflictFloor.elevationMm + props.conflictFocus.point.y), mmToM(props.conflictFocus.point.z)]; if (props.conflictFocus.solution) return <group position={point}><mesh rotation={[-Math.PI / 2,0,0]}><torusGeometry args={[.25,.045,12,48]} /><meshBasicMaterial color="#35d98d" transparent opacity={.9} depthTest depthWrite={false} /></mesh></group>; return <group position={point} renderOrder={30}><mesh><sphereGeometry args={[.11,18,18]} /><meshBasicMaterial color="#ff3b45" transparent opacity={.82} depthTest={false} /></mesh><mesh rotation={[-Math.PI / 2,0,0]}><torusGeometry args={[.22,.025,10,32]} /><meshBasicMaterial color="#ff3b45" depthTest={false} /></mesh>{!props.suppressSceneLabels && <Html center position={[0,.28,0]}><span className="conflict-marker-label">{props.conflictFocus.label ?? t('Route conflict')}</span></Html>}</group>; })()}
 
+      {wallSnapResult?.guideOrigin && drawingHover && <Line points={[[mmToM(wallSnapResult.guideOrigin.x),mmToM(floor.elevationMm)+.035,mmToM(wallSnapResult.guideOrigin.z)],[mmToM(drawingHover.x),mmToM(floor.elevationMm)+.035,mmToM(drawingHover.z)]]} color={markerColor} dashed dashSize={.15} gapSize={.1} depthTest={false} />}
       {props.tool === 'wall' && draft[0] && drawingHover && wallSnapResult?.guideDirection && <Line points={[
         [mmToM(draft[0].x), mmToM(floor.elevationMm) + .026, mmToM(draft[0].z)],
         [mmToM(drawingHover.x + wallSnapResult.guideDirection.x * 800), mmToM(floor.elevationMm) + .026, mmToM(drawingHover.z + wallSnapResult.guideDirection.z * 800)]
       ]} color="#f59e0b" lineWidth={1.5} dashed dashSize={.12} gapSize={.08} depthTest={false} />}
+      {roomPreview && <Line points={[...roomPreview.boundary,roomPreview.boundary[0]].map(p=>[mmToM(p.x),mmToM(floor.elevationMm)+.04,mmToM(p.z)] as [number,number,number])} color={markerColor} lineWidth={2} dashed depthTest={false} raycast={()=>null} />}
+      {props.tool==='structure' && props.placementType?.id==='column' && props.placementType.polygonSides && draft[0] && <mesh position={[mmToM(draft[0].x),mmToM(floor.elevationMm)+.06,mmToM(draft[0].z)]} rotation={[-Math.PI/2,0,0]}><ringGeometry args={[.10,.14,24]} /><meshBasicMaterial color={markerColor} depthTest={false} /></mesh>}
       {draft.length > 0 && <><Line points={[...draft, ...(drawingHover ? [drawingHover] : [])].map((point) => [mmToM(point.x), mmToM(floor.elevationMm + point.y) + .04, mmToM(point.z)] as [number, number, number])}
         color={props.tool === 'wall' || props.tool === 'room' ? '#4ce1a1' : categoryMap.get(props.routeService)?.color ?? '#fff'} lineWidth={3} dashed depthTest={false} depthWrite={false} renderOrder={props.tool === 'measure' ? 5000 : 0} />
         {props.tool === 'measure' && drawingHover && <Html center wrapperClass="drafting-overlay" pointerEvents="none" position={[mmToM((draft[0].x + drawingHover.x) / 2), mmToM(floor.elevationMm + (draft[0].y + drawingHover.y) / 2) + .1, mmToM((draft[0].z + drawingHover.z) / 2)]}><span className="measurement-label">{(distance3(draft[0], drawingHover) / 1000).toFixed(2)} m</span></Html>}
         {props.tool === 'wall' && wallLengthDraft && drawingHover && <Html center wrapperClass="drafting-overlay" pointerEvents="none" position={[mmToM(drawingHover.x), mmToM(floor.elevationMm) + .18, mmToM(drawingHover.z)]}><span className="wall-length-entry">{wallLengthDraft.replace(',', '.')} m · Enter ↵</span></Html>}
       </>}
-      {hover && props.tool !== 'select' && props.tool !== 'measure' && <group position={[mmToM(props.tool === 'wall' && drawingHover ? drawingHover.x : hover.x), mmToM(floor.elevationMm + (props.tool === 'wall' && drawingHover ? drawingHover.y : hover.y)) + .045, mmToM(props.tool === 'wall' && drawingHover ? drawingHover.z : hover.z)]}><mesh rotation={[-Math.PI / 2,0,0]}><ringGeometry args={[.07,.1,20]} /><meshBasicMaterial color={wallSnapResult?.kind === 'cardinal' || wallSnapResult?.kind === 'perpendicular' ? '#f59e0b' : '#45d99a'} depthTest={false} /></mesh><Line points={[[ -.14,0,0],[.14,0,0]]} color={wallSnapResult?.kind === 'cardinal' || wallSnapResult?.kind === 'perpendicular' ? '#f59e0b' : '#45d99a'} lineWidth={2} depthTest={false} /><Line points={[[0,0,-.14],[0,0,.14]]} color={wallSnapResult?.kind === 'cardinal' || wallSnapResult?.kind === 'perpendicular' ? '#f59e0b' : '#45d99a'} lineWidth={2} depthTest={false} />{(props.tool === 'wall' || props.tool === 'structure') && wallSnapLabel && <Html center wrapperClass="drafting-overlay" pointerEvents="none" position={[0,.11,0]}><span className="wall-snap-label">{wallSnapLabel}</span></Html>}</group>}
+      {cursorPoint && props.tool !== 'select' && props.tool !== 'measure' && <group position={[mmToM(cursorPoint.x)+cursorNormal.x*.045,mmToM(floor.elevationMm+cursorPoint.y)+cursorNormal.y*.045,mmToM(cursorPoint.z)+cursorNormal.z*.045]}><DraftingCursor color={markerColor} normal={cursorNormal} />{(props.tool === 'wall' || props.tool === 'structure' || props.tool === 'room') && (wallSnapLabel||roomPreview) && <Html center wrapperClass="drafting-overlay" pointerEvents="none" position={[0,.11,0]}><span className="wall-snap-label">{roomPreview?t('Click to name this room'):wallSnapLabel}</span></Html>}</group>}
       {!props.snapshotMode && <GizmoHelper alignment="bottom-left" margin={[58, 58]}><GizmoViewport axisColors={['#ef4444','#2563eb','#22c55e']} labelColor={lightScene ? '#1f2937' : '#f8fafc'} axisHeadScale={.75} labels={['X','Z','Y']} /></GizmoHelper>}
     </Canvas>
     {measurementPicker && <div className="measurement-target-picker" style={{ left: measurementPicker.left, top: measurementPicker.top }} role="dialog" aria-label={t(draft.length ? 'Choose point B' : 'Choose point A')}>

@@ -165,7 +165,7 @@ body:has(.his-blueprint-home) .md-footer {
   text-transform: uppercase;
   background: rgb(4 21 36 / 82%);
   border: 1px solid rgb(122 187 229 / 38%);
-  border-radius: 0.22rem;
+  border-radius: 0;
   box-shadow:
     inset 0 0 0 1px rgb(5 14 24 / 55%),
     0 8px 24px rgb(0 0 0 / 14%);
@@ -215,6 +215,40 @@ body:has(.his-blueprint-home) .md-footer {
 .his-blueprint-home__action--primary:focus-visible {
   background: rgb(16 66 103 / 96%);
 }
+
+/* Match the application's flat drafting controls and configurable accent. */
+.his-blueprint-home__action {
+  gap: .55rem;
+  padding: .6rem 1rem;
+  color: #f0f1ee !important;
+  background: #222426;
+  border: 1px solid #666d70;
+  box-shadow: none;
+  font-size: .75rem;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.his-blueprint-home__action::before { content: none; }
+.his-blueprint-home__action::after { margin-left: .3rem; }
+.his-blueprint-home__action--primary {
+  color: #13231e !important;
+  background: #91c6b8;
+  border-color: #91c6b8;
+}
+.his-blueprint-home__action:hover,
+.his-blueprint-home__action:focus-visible {
+  color: #f0f1ee !important;
+  background: #333638;
+  border-color: #b2dfd2;
+  transform: none;
+}
+.his-blueprint-home__action--primary:hover,
+.his-blueprint-home__action--primary:focus-visible {
+  color: #13231e !important;
+  background: #b2dfd2;
+}
+.his-blueprint-home__action:focus-visible { outline: 2px solid #b2dfd2; outline-offset: 3px; }
 
 .md-typeset .his-blueprint-home__scene {
   position: absolute;

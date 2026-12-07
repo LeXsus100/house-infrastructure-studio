@@ -46,14 +46,12 @@ describe('metric geometry', () => {
     const vertical = { ...wall('vertical', 3000, 0, 3000, 3000), thicknessMm: 300, structuralThicknessMm: 200, liningLeftMm: 40, liningRightMm: 60 };
     const horizontalEnd = wallRenderEndProfiles(horizontal, [horizontal, vertical]).end;
     const verticalStart = wallRenderEndProfiles(vertical, [horizontal, vertical]).start;
-    expect(horizontalEnd).toEqual({ negativeDepthMm: 225, positiveDepthMm: -225, kind: 'miter' });
-    expect(verticalStart).toEqual({ negativeDepthMm: -150, positiveDepthMm: 150, kind: 'miter' });
-    // The two different-width termination segments lie on the same infinite
-    // physical seam (x + z = 3000), even though their endpoints differ.
-    expect(3000 + horizontalEnd.negativeDepthMm - horizontal.thicknessMm / 2).toBe(3000);
-    expect(3000 + horizontalEnd.positiveDepthMm + horizontal.thicknessMm / 2).toBe(3000);
-    expect(3000 - (-vertical.thicknessMm / 2) + verticalStart.negativeDepthMm).toBe(3000);
-    expect(3000 - vertical.thicknessMm / 2 + verticalStart.positiveDepthMm).toBe(3000);
+    expect(horizontalEnd).toEqual({ negativeDepthMm: 150, positiveDepthMm: -150, kind: 'miter' });
+    expect(verticalStart).toEqual({ negativeDepthMm: -225, positiveDepthMm: 225, kind: 'miter' });
+    // Both walls must meet at the SAME physical inner and outer vertices,
+    // not merely somewhere along an infinite unweighted 45-degree seam.
+    expect(wallLocalToWorld(horizontal,3000+horizontalEnd.negativeDepthMm,0,-225)).toEqual(wallLocalToWorld(vertical,verticalStart.negativeDepthMm,0,-150));
+    expect(wallLocalToWorld(horizontal,3000+horizontalEnd.positiveDepthMm,0,225)).toEqual(wallLocalToWorld(vertical,verticalStart.positiveDepthMm,0,150));
   });
 
   it('uses the same corner seam regardless of the drawing direction of either wall', () => {
@@ -87,7 +85,7 @@ describe('metric geometry', () => {
     const walls = [north, branch, south];
     expect(wallRenderEndProfiles(north, walls).end).toEqual({ negativeDepthMm: 0, positiveDepthMm: 0, kind: 'square' });
     expect(wallRenderEndProfiles(south, walls).start).toEqual({ negativeDepthMm: 0, positiveDepthMm: 0, kind: 'square' });
-    expect(wallRenderEndProfiles(branch, walls).start).toEqual({ negativeDepthMm: 75, positiveDepthMm: 125, kind: 'miter' });
+    expect(wallRenderEndProfiles(branch, walls).start).toEqual({ negativeDepthMm: 75, positiveDepthMm: 125, kind: 'miter', steps:[{depthMm:0,negativeOffsetMm:75,positiveOffsetMm:125}] });
   });
 
   it('uses explicit installed route diameters before service defaults', () => {

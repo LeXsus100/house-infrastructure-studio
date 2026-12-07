@@ -1,5 +1,5 @@
 import { Canvas, type ThreeEvent } from '@react-three/fiber';
-import { Edges, Html, OrbitControls } from '@react-three/drei';
+import { Edges, OrbitControls, Text } from '@react-three/drei';
 import { DoubleSide, MOUSE } from 'three';
 import type { DevicePortTemplate, DeviceType, MountingFace, ServiceCategory, Vec3 } from '../../shared/types';
 import { DeviceDetails3D, JunctionBox3D } from '../editor/DeviceDetails3D';
@@ -56,7 +56,7 @@ function PreviewModel({ type, color, backFace, ports = [], mode, pendingService,
     const selected = face === backFace;
     return <group key={face} position={position} rotation={rotation}>
       <mesh onClick={clickFace(face)}><planeGeometry args={size} /><meshBasicMaterial color={selected ? '#10181c' : '#ffffff'} transparent opacity={selected ? .68 : .002} side={DoubleSide} depthWrite={false} /></mesh>
-      {selected && mode === 'back' && <Html center transform position={[0,0,.018]} distanceFactor={5} style={{ pointerEvents: 'none' }}><span className="preview-back-label">BACK</span></Html>}
+      {selected && mode === 'back' && <Text position={[0,0,.022]} renderOrder={9} font="/font/Manrope-Bold.ttf" fontSize={Math.max(.12, Math.min(size[0], size[1]) * .16)} color="#ffffff" anchorX="center" anchorY="middle" outlineWidth={.018} outlineColor="#0b1114" depthOffset={-2}>BACK</Text>}
     </group>;
   };
   return <group>

@@ -41,18 +41,20 @@ and optional blueprint. Floors are numbered relative to the level nearest
 elevation zero. Selecting a floor isolates it; **Full house** displays every
 level at its physical elevation.
 
-The structure tools cover:
+The structure tools cover the following objects. Detailed creation and editing
+procedures are in [Rooms and structures](rooms-and-structures.md).
+
+The available objects include:
 
 - walls with a structural core and independent left and right drywall linings;
 - rooms with categories, descriptions, areas, and ceiling heights;
 - doors and windows that cut their associated wall;
-- square and round columns;
-- path-based staircases;
+- square, round, and polygon columns;
+- path-based staircases and chimneys;
 - reference furniture and technical containers.
 
 Wall drawing supports grid, endpoint, corner, cardinal-axis, and projected
-wall snapping. After the first point, enter an exact length in metres and press
-`Enter`; both decimal points and decimal commas are accepted. Wall Properties
+wall snapping. Use Properties to set the exact length and endpoints after drawing. Wall Properties
 exposes exact endpoints, height, layer thicknesses, finished thickness, and a
 direct wall-scheme export action.
 
@@ -83,26 +85,22 @@ and the local date and time of the last project edit.
 
 ## EDIT 04 · Blueprints and cross-floor alignment
 
-The level manager accepts an image blueprint for each floor. Its calibration
-workflow includes:
-
-1. a two-point reference distance;
-2. the project origin marker;
-3. one registration point per floor;
-4. a two-point north direction;
-5. image rotation, position, opacity, and visibility.
-
-Registered plans align to the elevation-zero floor while keeping the chosen
-physical point fixed. The **Adjacent blueprint** option can project the nearest
-lower plan in blue and the nearest upper plan in amber onto the active drafting
-plane. This comparison is useful when placing risers, shafts, and related wall
-geometry across levels.
+The level manager stores a calibrated image for each floor. Alignment supports
+one matching point for position or two matching points for position and scale,
+with an explicit choice of which floor to resize. North remains fixed. A
+separate overlay preview provides zoom, pan, and blend controls before applying
+the result. See [Blueprints and levels](blueprints-and-levels.md) for the full
+calibration and registration procedure.
 
 ## EDIT 05 · Devices, ports, and Properties
 
+The dedicated **Devices & furniture** sidebar provides category browsing,
+search, indoor/outdoor variants, placement association, and a 3D mounting
+preview. See [Devices and measurements](devices-and-measurements.md).
+
 The catalogue covers electrical, lighting, data, Wi-Fi, CCTV, security, HVAC,
 heating, plumbing, sensors, automation, storage, structural, and custom types.
-Version 0.3.0 also adds separate indoor and outdoor camera definitions,
+The catalogue includes separate indoor and outdoor camera definitions,
 doorbells, and a PoE doorbell speaker, while retiring the previous video
 intercom catalogue item during project upgrade.
 
@@ -113,13 +111,13 @@ and termination-space requirements.
 
 <figure class="his-doc-media his-doc-media--wide">
   <img
-    src="../assets/media/features/junction-box-properties.png"
-    alt="X-ray editor with a junction box selected and its detailed Properties panel open"
+    src="../assets/media/features/device-properties.png"
+    alt="Wall-mounted indoor HVAC unit selected with detailed placement and installation Properties"
     loading="lazy"
     decoding="async"
   />
   <figcaption>
-    <strong>Selected junction box.</strong> Properties groups identity,
+    <strong>Device Properties.</strong> Properties groups identity,
     placement, dimensions, appearance, installation state, notes, and object
     actions in one panel. The lock control protects a completed selection.
   </figcaption>

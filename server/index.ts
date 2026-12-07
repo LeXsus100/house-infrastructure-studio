@@ -1,10 +1,10 @@
 import express from 'express';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProjectSnapshot } from '../shared/types';
 import { backupSchema, projectSchema } from './validation';
-import { defaultDatabasePath, openDatabase, ProjectRepository } from './db';
+import { cloneProjectSnapshot, defaultDatabasePath, openDatabase, ProjectRepository } from './db';
 import { SOFTWARE_NAME } from '../shared/branding';
 
 export interface AppOptions {
@@ -44,6 +44,18 @@ export function createApp(repository = new ProjectRepository(openDatabase()), op
     const target = join(folder, 'project.json'); const temporary = join(folder, 'project.json.tmp');
     writeFileSync(temporary, JSON.stringify({ format: 'casa-infrastructure-project', version: 1, project }, null, 2), 'utf8'); renameSync(temporary, target);
   };
+  const copyPhotoAssets = (source: ProjectSnapshot, target: ProjectSnapshot) => {
+    const sourcePhotos = source.photoMarkers.flatMap((marker) => marker.photos);
+    const targetPhotos = target.photoMarkers.flatMap((marker) => marker.photos);
+    if (!sourcePhotos.length) return;
+    if (sourcePhotos.length !== targetPhotos.length) throw new Error('Project photo metadata could not be duplicated safely.');
+    const targetFolder = join(projectFolder(target.id), 'assets', 'photos'); mkdirSync(targetFolder, { recursive: true });
+    sourcePhotos.forEach((photo, index) => {
+      const sourcePath = join(projectFolder(source.id), 'assets', 'photos', photo.storedFileName);
+      if (!existsSync(sourcePath)) throw new Error(`A project photo file is missing: ${photo.originalFileName}`);
+      copyFileSync(sourcePath, join(targetFolder, targetPhotos[index].storedFileName));
+    });
+  };
   app.disable('x-powered-by');
   app.use((request, response, next) => {
     const host = request.headers.host;
@@ -82,10 +94,12 @@ export function createApp(repository = new ProjectRepository(openDatabase()), op
     return response.status(204).end();
   });
   app.post('/api/projects/:id/duplicate', (request, response) => {
+    const source = repository.get(request.params.id);
+    if (!source) return response.status(404).json({ error: 'Project not found.' });
     const project = repository.duplicate(request.params.id);
-    if (!project) return response.status(404).json({ error: 'Project not found.' });
-    syncWorkspace(project);
-    return response.status(201).json(project);
+    if (!project) return response.status(500).json({ error: 'Could not duplicate project.' });
+    try { syncWorkspace(project); copyPhotoAssets(source, project); return response.status(201).json(project); }
+    catch (error) { repository.delete(project.id); rmSync(projectFolder(project.id), { recursive: true, force: true }); return response.status(500).json({ error: error instanceof Error ? error.message : 'Could not duplicate project.' }); }
   });
   app.get('/api/projects/:id/backup', (request, response) => {
     const project = repository.get(request.params.id);
@@ -97,11 +111,14 @@ export function createApp(repository = new ProjectRepository(openDatabase()), op
   app.post('/api/projects/import', (request, response) => {
     const parsed = backupSchema.safeParse(request.body);
     if (!parsed.success) return response.status(400).json({ error: 'Backup validation failed.', details: parsed.error.issues });
-    const project = structuredClone(parsed.data.project);
-    if (repository.get(project.id)) project.id = crypto.randomUUID();
-    project.updatedAt = new Date().toISOString();
-    try { const saved = repository.save(project as never); syncWorkspace(saved); return response.status(201).json(saved); }
-    catch (error) { return response.status(500).json({ error: error instanceof Error ? error.message : 'Could not import project.' }); }
+    const source = parsed.data.project as unknown as ProjectSnapshot;
+    const localSource = repository.get(source.id);
+    const project = localSource
+      ? cloneProjectSnapshot(source)
+      : { ...structuredClone(source), updatedAt: new Date().toISOString() };
+    let saved: ProjectSnapshot | undefined;
+    try { saved = repository.save(project as never); syncWorkspace(saved); return response.status(201).json(saved); }
+    catch (error) { if (saved) { repository.delete(saved.id); rmSync(projectFolder(saved.id), { recursive: true, force: true }); } return response.status(500).json({ error: error instanceof Error ? error.message : 'Could not import project.' }); }
   });
 
   app.post('/api/projects/:id/photo-assets', (request, response) => {
@@ -124,6 +141,20 @@ export function createApp(repository = new ProjectRepository(openDatabase()), op
     if (!repository.get(request.params.id)) return response.status(404).json({ error: 'Project not found.' });
     if (!/^[0-9a-f-]{36}\.(?:jpg|png|webp)$/i.test(request.params.storedFileName) || !['.jpg','.png','.webp'].includes(extname(request.params.storedFileName).toLowerCase())) return response.status(400).json({ error: 'Invalid photo file.' });
     return response.sendFile(join(projectFolder(request.params.id), 'assets', 'photos', request.params.storedFileName));
+  });
+
+  app.put('/api/projects/:id/photo-files/:storedFileName', (request, response) => {
+    const asset = repository.getPhotoAsset(request.params.id, request.params.storedFileName.replace(/\.[^.]+$/, ''));
+    if (!asset || asset.storedFileName !== request.params.storedFileName) return response.status(404).json({ error: 'Photo asset metadata was not found in this project.' });
+    const { dataUrl } = request.body as { dataUrl?: unknown };
+    if (typeof dataUrl !== 'string') return response.status(400).json({ error: 'Photo restore data is invalid.' });
+    const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match || match[1] !== asset.mimeType) return response.status(400).json({ error: 'The restored photo type does not match its project metadata.' });
+    const bytes = Buffer.from(match[2], 'base64');
+    if (!bytes.length || bytes.length > 15 * 1024 * 1024) return response.status(400).json({ error: 'Each restored photo must be between 1 byte and 15 MB.' });
+    const photosFolder = join(projectFolder(request.params.id), 'assets', 'photos'); mkdirSync(photosFolder, { recursive: true });
+    writeFileSync(join(photosFolder, asset.storedFileName), bytes);
+    return response.status(204).end();
   });
 
   app.delete('/api/projects/:id/photo-files/:storedFileName', (request, response) => {

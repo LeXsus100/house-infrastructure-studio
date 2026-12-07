@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Armchair, BetweenVerticalStart, Cable, Camera, Circle, CircuitBoard, Columns3, Construction, Cylinder, Eye, EyeOff, Fan, Flame, GitMerge, Images, MapPinned, Network, Pipette, PlugZap, Radio, Ruler, Shield, SlidersHorizontal, Square, Thermometer, Wifi, X } from 'lucide-react';
+import { Hexagon, BetweenVerticalStart, Cable, Camera, Circle, CircuitBoard, Columns3, Construction, Cylinder, Eye, EyeOff, Fan, Flame, GitMerge, Images, MapPinned, Network, Pipette, PlugZap, Radio, Ruler, Shield, SlidersHorizontal, Square, Thermometer, Wifi, X } from 'lucide-react';
+import { DeviceCatalogueSidebar } from './DeviceCatalogueSidebar';
 import type { DeviceType, Floor, PhotoCategory, ProjectSnapshot, Room, Selection, ServiceCategory, ToolMode } from '../../shared/types';
 import { DraftNumberInput } from './DraftNumberInput';
 import { useI18n } from '../lib/i18n';
@@ -31,7 +32,6 @@ interface Props {
   onShowAllFloors: (visible: boolean) => void;
   onSelect: (selection: Selection) => void;
   onManageFloors: () => void;
-  onChooseFurniture: () => void;
   onCreateCustomType: () => void;
   onCreateRoomFromWalls: () => void;
   visiblePhotoCategories: Set<PhotoCategory>;
@@ -47,19 +47,17 @@ interface Props {
 
 export function LeftSidebar(props: Props) {
   const { t } = useI18n();
-  const [openCategoryId, setOpenCategoryId] = useState<string | null>(null);
   const [browserPanel, setBrowserPanel] = useState<'services' | 'rooms' | null>(null);
   const [browserPosition, setBrowserPosition] = useState<CSSProperties>();
   const browserTrigger = useRef<HTMLDivElement>(null);
   const browserPopup = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (props.tool === 'device') setOpenCategoryId(null); }, [props.tool]);
   const technicalCategories = props.project.categories.filter((category) => category.serviceCategory !== 'structural');
   const technicalServices = new Set(technicalCategories.map((category) => category.serviceCategory));
   const visibleTechnicalCount = [...technicalServices].filter((service) => props.visibleServices.has(service)).length;
   const photosVisible = props.visiblePhotoCategories.size > 0;
   const structuralTypes = props.project.deviceTypes.filter((type) => type.family === 'structure');
   const column = structuralTypes.find((type) => type.id === 'column');
-  const openingAndAccessTypes = ['door-opening', 'window-opening', 'staircase'].map((id) => structuralTypes.find((type) => type.id === id)).filter((type): type is DeviceType => !!type);
+  const openingAndAccessTypes = ['door-opening', 'window-opening', 'staircase', 'chimney'].map((id) => structuralTypes.find((type) => type.id === id)).filter((type): type is DeviceType => !!type);
   const containerTypes = props.project.deviceTypes.filter((type) => type.serviceCategory === 'storage');
   const floorRooms = props.project.rooms.filter((room) => room.floorId === props.activeFloorId);
   useLayoutEffect(() => {
@@ -81,6 +79,7 @@ export function LeftSidebar(props: Props) {
   }, [browserPanel]);
   const openStructureTool = () => { const door = structuralTypes.find((type) => type.id === 'door-opening'); if (door) props.onPlacementType(door); else props.onTool('structure'); };
   const openContainerTool = () => { if (containerTypes[0]) props.onPlacementType(containerTypes[0]); else props.onTool('container'); };
+  if(props.tool==='device')return <DeviceCatalogueSidebar project={props.project} selected={props.placementType} onChoose={props.onPlacementType} onBack={()=>props.onTool('select')} onCustom={props.onCreateCustomType}/>;
   return <aside className="left-sidebar">
     <FloorSelector floors={props.project.floors} activeFloorId={props.activeFloorId} onActiveFloor={props.onActiveFloor} onManageFloors={props.onManageFloors} />
     <div className="editor-house-scope"><button className={props.showAllFloors ? 'active' : ''} onClick={() => props.onShowAllFloors(!props.showAllFloors)}><Images size={16} /><span>{t('Full house')}</span></button></div>
@@ -103,27 +102,17 @@ export function LeftSidebar(props: Props) {
       <ToolButton label={t('Wall')} shortcut="W" icon={Construction} active={props.tool === 'wall'} onClick={() => props.onTool('wall')} />
       <ToolButton label={t('Room')} shortcut="R" icon={Square} active={props.tool === 'room'} onClick={() => props.onTool('room')} />
       <ToolButton label={t('Structure')} shortcut="T" icon={Columns3} active={props.tool === 'structure'} onClick={openStructureTool} />
-      <ToolButton label={t('Device')} shortcut="D" icon={PlugZap} active={props.tool === 'device'} onClick={() => { setOpenCategoryId(null); props.onTool('device'); }} />
+      <ToolButton label={t('Device')} shortcut="D" icon={PlugZap} active={false} onClick={() => props.onTool('device')} />
       <ToolButton label={t('Route')} shortcut="E" icon={Cable} active={props.tool === 'route'} onClick={() => props.onTool('route')} />
       <ToolButton label={t('Container')} shortcut="C" icon={Cylinder} active={props.tool === 'container'} onClick={openContainerTool} />
       <ToolButton label={t('Measure')} shortcut="M" icon={Ruler} active={props.tool === 'measure'} onClick={() => props.onTool('measure')} />
       <ToolButton label={t('Select')} shortcut="S" icon={Square} active={props.tool === 'select'} onClick={() => props.onTool('select')} />
     </div>{props.selection?.type === 'wall' && props.selection.ids.length >= 3 && <button className="secondary wide" onClick={props.onCreateRoomFromWalls}>{t('Room from selected walls')}</button>}
     {props.tool === 'wall' && <div className="wall-default wall-layer-defaults"><div className="field-grid"><label className="field"><span>{t('Structural core')}</span><span className="input-with-suffix"><DraftNumberInput value={props.project.preferences.newWallStructuralThicknessMm / 1000} min={.01} step={.01} onCommit={(value) => props.onNewWallLayers({ newWallStructuralThicknessMm: Math.max(10, Math.round(value * 1000)), newWallLiningLeftMm: props.project.preferences.newWallLiningLeftMm, newWallLiningRightMm: props.project.preferences.newWallLiningRightMm })} /><em>m</em></span></label><label className="field"><span>{t('Drywall left')}</span><span className="input-with-suffix"><DraftNumberInput value={props.project.preferences.newWallLiningLeftMm / 1000} min={0} step={.01} onCommit={(value) => props.onNewWallLayers({ newWallStructuralThicknessMm: props.project.preferences.newWallStructuralThicknessMm, newWallLiningLeftMm: Math.max(0, Math.round(value * 1000)), newWallLiningRightMm: props.project.preferences.newWallLiningRightMm })} /><em>m</em></span></label><label className="field"><span>{t('Drywall right')}</span><span className="input-with-suffix"><DraftNumberInput value={props.project.preferences.newWallLiningRightMm / 1000} min={0} step={.01} onCommit={(value) => props.onNewWallLayers({ newWallStructuralThicknessMm: props.project.preferences.newWallStructuralThicknessMm, newWallLiningLeftMm: props.project.preferences.newWallLiningLeftMm, newWallLiningRightMm: Math.max(0, Math.round(value * 1000)) })} /><em>m</em></span></label></div><div className="wall-layer-total"><span>{t('Finished total')}</span><strong>{(props.project.preferences.newWallThicknessMm / 1000).toFixed(2)} m</strong></div></div>}
-    <p className="tool-hint">{props.tool === 'wall' ? 'Click start and end points. Edit the exact length in Properties.' : props.tool === 'route' ? props.routeKind === 'junction' ? 'Click a route to split it at a junction, or place a standalone junction.' : 'Click the source device, add wall control points, then click the destination device.' : props.tool === 'room' ? 'Click a boundary; double-click to close it.' : props.tool === 'structure' ? 'Choose a column, opening, or furniture volume, then place it. Openings snap to a wall.' : props.tool === 'container' ? 'Choose a technical container, then place and size it.' : props.tool === 'device' ? 'Choose a type, then click a wall, floor or ceiling position.' : props.tool === 'measure' ? t('Click a point, choose the exact surface or object, then repeat for point B.') : 'Click an object; Ctrl-click adds to the selection.'}</p></section>
+    </section>
 
-    {props.tool === 'structure' && <section className="tool-section"><h2>House structure</h2><div className="structure-list">{column && <div className="column-choice"><span><span className="catalog-symbol"><Columns3 size={14} /></span>Column</span><span><button className={props.placementType?.id === column.id && props.placementType.shape === 'box' ? 'active' : ''} title="Square column" aria-label="Square column" onClick={() => props.onPlacementType({ ...column, shape: 'box' })}><Square size={14} /></button><button className={props.placementType?.id === column.id && props.placementType.shape === 'cylinder' ? 'active' : ''} title="Round column" aria-label="Round column" onClick={() => props.onPlacementType({ ...column, shape: 'cylinder' })}><Circle size={14} /></button></span></div>}{openingAndAccessTypes.map((type) => <button key={type.id} className={props.placementType?.id === type.id ? 'catalog-item active' : 'catalog-item'} onClick={() => props.onPlacementType(type)}><span className="catalog-symbol">{type.id === 'staircase' ? <BetweenVerticalStart size={14} /> : <Square size={14} />}</span><span>{type.name}</span></button>)}<button className="catalog-item furniture-picker" onClick={props.onChooseFurniture}><span className="catalog-symbol"><Armchair size={14} /></span><span>Furniture…</span></button></div></section>}
+    {props.tool === 'structure' && <section className="tool-section"><h2>House structure</h2><div className="structure-list">{column && <div className="column-choice"><span><span className="catalog-symbol"><Columns3 size={14} /></span>Column</span><span><button className={props.placementType?.id === column.id && props.placementType.shape === 'box' ? 'active' : ''} title="Square column" aria-label="Square column" onClick={() => props.onPlacementType({ ...column, shape: 'box', polygonSides: undefined })}><Square size={14} /></button><button className={props.placementType?.id === column.id && props.placementType.shape === 'cylinder' && !props.placementType.polygonSides ? 'active' : ''} title="Round column" aria-label="Round column" onClick={() => props.onPlacementType({ ...column, shape: 'cylinder', polygonSides: undefined })}><Circle size={14} /></button><button className={props.placementType?.polygonSides ? 'active' : ''} title={t('Polygon column')} aria-label={t('Polygon column')} onClick={() => props.onPlacementType({ ...column,shape:'cylinder',polygonSides:6 })}><Hexagon size={14} /></button></span></div>}{openingAndAccessTypes.map((type) => <button key={type.id} className={props.placementType?.id === type.id ? 'catalog-item active' : 'catalog-item'} onClick={() => props.onPlacementType(type)}><span className="catalog-symbol">{type.id === 'staircase' ? <BetweenVerticalStart size={14} /> : <Square size={14} />}</span><span>{type.name}</span></button>)}</div></section>}
 
-    {props.tool === 'device' && <section className="tool-section"><div className="section-title-row"><h2>{t('Device catalogue')}</h2><button onClick={props.onCreateCustomType}>{t('+ Custom')}</button></div><div className="catalog-list">{technicalCategories.filter((category) => category.serviceCategory !== 'storage').map((category) => {
-      const types = props.project.deviceTypes.filter((type) => type.family === 'device' && (type.categoryId === category.id || type.serviceCategory === category.serviceCategory));
-      if (!types.length) return null;
-      const Icon = iconFor[category.serviceCategory] ?? Square;
-      return <details key={category.id} open={openCategoryId === category.id}><summary onClick={(event) => { event.preventDefault(); setOpenCategoryId((current) => current === category.id ? null : category.id); }}><Icon size={15} /><span>{t(category.name)}</span><em>{types.length}</em></summary>{types.map((type) => {
-        const hasMountVariants = ['access-point', 'light-point'].includes(type.id);
-        const variantBackFace = type.id === 'light-point' ? 'top' : type.defaultBackFace;
-        return <div className={hasMountVariants ? 'catalog-item-wrap has-mount-variants' : 'catalog-item-wrap'} key={type.id}><button title={t(type.name)} className={props.placementType?.id === type.id ? 'catalog-item active' : 'catalog-item'} onClick={() => props.onPlacementType(type)}><span className="catalog-symbol" style={{ '--service-color': type.defaultDisplayColor ?? category.color } as React.CSSProperties}><Icon size={13} /></span><span>{t(type.name)}</span></button>{hasMountVariants && <span className="mount-variants"><button title={t('Wall mounted')} onClick={() => props.onPlacementType({ ...type, defaultAssociation: 'wall', defaultBackFace: variantBackFace })}>{t('Wall')}</button><button title={t('Ceiling mounted')} onClick={() => props.onPlacementType({ ...type, defaultAssociation: 'ceiling', defaultBackFace: variantBackFace })}>{t('Ceiling')}</button></span>}</div>;
-      })}</details>;
-    })}</div></section>}
 
     {props.tool === 'container' && <section className="tool-section"><h2>{t('Technical containers')}</h2><div className="structure-list">{containerTypes.map((type) => <button key={type.id} className={props.placementType?.id === type.id ? 'catalog-item active' : 'catalog-item'} onClick={() => props.onPlacementType(type)}><span className="catalog-symbol" style={{ '--service-color': type.defaultDisplayColor } as React.CSSProperties}><Cylinder size={14} /></span><span>{t(type.name)}</span></button>)}</div></section>}
 
@@ -133,5 +122,5 @@ export function LeftSidebar(props: Props) {
 }
 
 function ToolButton({ label, shortcut, icon: Icon, active, onClick }: { label: string; shortcut: string; icon: typeof Square; active: boolean; onClick: () => void }) {
-  return <button className={active ? 'tool-button active' : 'tool-button'} onClick={onClick}><Icon size={18} /><span>{label}</span><kbd>{shortcut}</kbd></button>;
+  return <button className={active ? 'tool-button active' : 'tool-button'} onClick={onClick}><Icon size={18} /><span>{label}</span><kbd><span>{shortcut}</span></kbd></button>;
 }

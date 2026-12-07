@@ -2,8 +2,8 @@ import type { DevicePort, DevicePortTemplate, ProjectSnapshot } from '../../shar
 import { categoryIdForService, consolidatedServiceCategory, DEFAULT_CATEGORIES, DEFAULT_DEVICE_TYPES } from '../catalog';
 import { defaultDeviceDisplayColor, ETHERNET_PAIR_COLORS, ITALIAN_CONDUCTOR_COLORS, PROJECT_SERVICE_COLORS } from './italianColors';
 import { formatRouteName } from './routeNaming';
-import { ceilingRouteHeight, confineRouteToAssociatedWalls, devicePlanObstacle, distance3, findRouteIntersections, floorRouteHeight, gradeRoutePlanePath, isAutomaticRoutePoint, mountingRotation, preferredDirectPlaneRoute, reattachRouteEndpointsToDevice, resolveRouteConflicts, restoreLegacyAutomaticClearancePoints, routeDisplayDiameterMm, routeEndpointShellCrossing, routeLength, routePointsKeepDeviceClearance, routeSegmentAvoidsOpenings, routeSegmentsOnWall, routeSurfaceBounds, routeTurnCount, separateResidualCoincidentSegments, shortestWallRoute, simplifyRoutePoints, stackFloorRoutes, verticalTransitionBounds, wallLength, wallLocalToWorld, wallServiceDepthMm, worldToWallLocal } from './geometry';
-import { createDefaultRackSystem, PREPARED_RACK_DEPTH_MM, PREPARED_RACK_WIDTH_MM, rackHeightMm, synchronizeRackExternalPorts, upgradeLegacyPreparedRack } from './rack';
+import { ceilingRouteHeight, confineRouteToAssociatedWalls, devicePlanObstacle, distance3, enforceRackCableExitRoute, findRouteIntersections, floorRouteHeight, gradeRoutePlanePath, isAutomaticRoutePoint, mountingRotation, preferredDirectPlaneRoute, reattachRouteEndpointsToDevice, resolveRouteConflicts, restoreLegacyAutomaticClearancePoints, routeDisplayDiameterMm, routeEndpointShellCrossing, routeLength, routePointsKeepDeviceClearance, routeSegmentAvoidsOpenings, routeSegmentsOnWall, routeSurfaceBounds, routeTurnCount, separateResidualCoincidentSegments, shortestWallRoute, simplifyRoutePoints, stackFloorRoutes, verticalTransitionBounds, wallLength, wallLocalToWorld, wallServiceDepthMm, worldToWallLocal } from './geometry';
+import { completeRackConfiguration, createDefaultRackConfiguration, createDefaultRackSystem, PREPARED_RACK_DEPTH_MM, PREPARED_RACK_WIDTH_MM, rackHeightMm, synchronizeRackExternalPorts, upgradeLegacyPreparedRack } from './rack';
 import { validRiserRouteLinks } from './riser';
 import { DEFAULT_PROJECT_TITLE } from '../../shared/branding';
 import { alignBlueprintToReference } from './blueprint';
@@ -289,17 +289,18 @@ export function upgradeProject(project: ProjectSnapshot): ProjectSnapshot {
     const item = { ...source, id: legacyTypeIds[source.id] ?? source.id };
     const serviceCategory = consolidatedServiceCategory(item.serviceCategory);
     const defaults = defaultTypeById.get(item.id);
-    const requiresBuiltInRevision = builtInTypeRevisionUpgrades.has(item.id); const association = requiresBuiltInRevision && item.id === 'rack' ? defaults?.defaultAssociation ?? 'floor' : item.defaultAssociation ?? defaults?.defaultAssociation ?? 'wall'; const legacyMountingFace = !item.custom && item.defaultBackFace === 'back' && (association === 'floor' || association === 'ceiling') && item.id !== 'access-point'; const legacyRackSize = item.id === 'rack' && item.defaultDimensions.width === 600 && item.defaultDimensions.depth === 800; const solarDimensions = item.id === 'solar-panel' && item.defaultDimensions.height <= 60 ? defaults?.defaultDimensions : item.id === 'access-point' && !item.custom || legacyRackSize ? defaults?.defaultDimensions : item.defaultDimensions;
+    const requiresBuiltInRevision = builtInTypeRevisionUpgrades.has(item.id); const association = requiresBuiltInRevision && item.id === 'rack' ? defaults?.defaultAssociation ?? 'floor' : item.defaultAssociation ?? defaults?.defaultAssociation ?? 'wall'; const legacyRackSize = item.id === 'rack' && item.defaultDimensions.width === 600 && item.defaultDimensions.depth === 800; const solarDimensions = item.id === 'solar-panel' && item.defaultDimensions.height <= 60 ? defaults?.defaultDimensions : item.id === 'access-point' && !item.custom && item.defaultDimensions.width === 180 && item.defaultDimensions.height === 45 && item.defaultDimensions.depth === 180 || legacyRackSize ? defaults?.defaultDimensions : item.defaultDimensions;
     const configuredDefaultPorts = (requiresBuiltInRevision && ['indoor-unit','outdoor-unit','heat-pump','solar-panel'].includes(item.id) ? defaults?.defaultPorts : !item.custom && usesLegacyMechanicalPorts(item.id, item.defaultPorts ?? []) ? defaults?.defaultPorts : !item.custom && !(item.defaultPorts ?? []).length ? defaults?.defaultPorts : item.defaultPorts) ?? defaults?.defaultPorts ?? [];
     upgradedTypeMap.set(item.id, {
       ...defaults, ...item, builtInRevision: defaults?.builtInRevision ?? item.builtInRevision, name: ['switch','security-camera'].includes(item.id) && !item.custom ? defaults?.name ?? item.name : item.name, serviceCategory, categoryId: categoryIdForService(serviceCategory),
       defaultDisplayColor: item.defaultDisplayColor ?? defaultDeviceDisplayColor(item.id, serviceCategory),
-      family: defaults?.family ?? item.family ?? 'device', shape: item.id === 'access-point' && !item.custom ? defaults?.shape ?? item.shape : item.shape, defaultBackFace: requiresBuiltInRevision && item.id === 'rack' ? defaults?.defaultBackFace ?? 'bottom' : item.id === 'access-point' && !item.custom ? 'back' : legacyMountingFace ? defaults?.defaultBackFace ?? item.defaultBackFace : item.defaultBackFace ?? defaults?.defaultBackFace ?? 'back',
+      family: defaults?.family ?? item.family ?? 'device', shape: item.id === 'access-point' && !item.custom ? defaults?.shape ?? item.shape : item.shape, defaultBackFace: requiresBuiltInRevision && item.id === 'rack' ? defaults?.defaultBackFace ?? 'bottom' : item.defaultBackFace ?? defaults?.defaultBackFace ?? 'back',
       defaultAssociation: association, defaultDimensions: solarDimensions ?? defaults?.defaultDimensions ?? item.defaultDimensions,
       defaultPorts: configuredDefaultPorts.map((port) => {
         const normalized = { ...port, position: item.id === 'solar-panel' && port.name === 'DC output' && port.position?.y === -15 ? { ...port.position, y: 400 } : port.position ?? { x: 0, y: 0, z: 0 }, face: port.face ?? 'back', required: port.required ?? false, spaceRequiredMm: port.spaceRequiredMm ?? defaults?.defaultPortSpaceMm ?? 30 };
         return item.id === 'junction-box' ? migrateLegacyJunctionPort(normalized) : normalized;
       }),
+      defaultRackConfiguration: item.id === 'rack' ? completeRackConfiguration(item.defaultRackConfiguration ?? defaults?.defaultRackConfiguration ?? createDefaultRackConfiguration()) : item.defaultRackConfiguration ?? defaults?.defaultRackConfiguration,
       unlimitedPorts: !item.custom && ['junction-box', 'electrical-panel'].includes(item.id) ? true : item.unlimitedPorts ?? defaults?.unlimitedPorts ?? false,
       defaultPortSpaceMm: item.defaultPortSpaceMm ?? defaults?.defaultPortSpaceMm
     } as ProjectSnapshot['deviceTypes'][number]);
@@ -383,7 +384,7 @@ export function upgradeProject(project: ProjectSnapshot): ProjectSnapshot {
         colorSource: device.colorSource ?? 'projectConvention',
         serviceCategory,
         categoryId: categoryIdForService(serviceCategory),
-        backFace: transitionPatch.backFace ?? (typeId === 'access-point' && !defaults?.custom ? 'back' : !!defaults && !defaults.custom && device.backFace === 'back' && (device.associationType === 'floor' || device.associationType === 'ceiling') ? defaults.defaultBackFace : device.backFace ?? defaults?.defaultBackFace ?? 'back'),
+        backFace: transitionPatch.backFace ?? device.backFace ?? defaults?.defaultBackFace ?? 'back',
         accessibleFloorIds: transitionPatch.accessibleFloorIds ?? device.accessibleFloorIds ?? (typeId === 'floor-transition' ? [device.floorId, ...(device.transitionToFloorId ? [device.transitionToFloorId] : [])] : undefined),
         rackConfiguration,
         customProperties,
@@ -426,7 +427,8 @@ export function upgradeProject(project: ProjectSnapshot): ProjectSnapshot {
       intersectionCheckEnabled: project.preferences?.intersectionCheckEnabled ?? true
     }
   };
-  const aligned = { ...upgraded, floors: alignFloorBlueprints(upgraded.floors) };
+  // Calibration and registration are user actions, never implicit load-time repairs.
+  const aligned = upgraded;
   const centeredJunctionRoutes = aligned.routes.map((route) => aligned.devices.filter((device) => device.typeId === 'junction-box' && (route.sourceDeviceId === device.id || route.destinationDeviceId === device.id)).reduce((current, device) => {
     const deviceElevation = aligned.floors.find((floor) => floor.id === device.floorId)?.elevationMm ?? 0; const routeElevation = aligned.floors.find((floor) => floor.id === current.floorId)?.elevationMm ?? 0;
     return reattachRouteEndpointsToDevice(current, device, deviceElevation, routeElevation);
@@ -444,7 +446,7 @@ export function upgradeProject(project: ProjectSnapshot): ProjectSnapshot {
     // installed run remains stable and each later run must clear what already
     // exists, independent of route kind or service category.
     const resolved = resolveRouteConflicts(separated, repaired.preferences.avoidRouteOverlaps ? existing : [], repaired.preferences.routeOverlapPriorities, repaired.preferences.routeSeparationMm, repaired.preferences.routeDiameterMm, 10, repaired.walls, repaired.preferences.routeBendRadiusMm, routeSurfaceBounds(repaired.floors, route.floorId), repaired.preferences.routeTurnPenaltyMm, repaired.devices.filter((device) => device.floorId === route.floorId)).route;
-    const confined = confineRouteToAssociatedWalls(resolved, repaired.walls, 300, routeEndpointShellCrossing(resolved, repaired.devices)); const normalized = normalizeConcealedRouteSurfaces({ ...repaired, routes: [confined] }, [confined])[0] ?? confined;
+    const confined = confineRouteToAssociatedWalls(resolved, repaired.walls, 300, routeEndpointShellCrossing(resolved, repaired.devices)); const normalizedBase = normalizeConcealedRouteSurfaces({ ...repaired, routes: [confined] }, [confined])[0] ?? confined; const normalized = enforceRackCableExitRoute(normalizedBase, repaired.devices);
     items.push(normalized); return items;
   }, []);
   return { ...repaired, routes, devices: repaired.devices.map((device) => {
