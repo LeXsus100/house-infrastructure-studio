@@ -13,6 +13,7 @@ export interface JunctionDiagnostic {
   device: Device;
   unassignedRouteIds: string[];
   invalidGroupIds: string[];
+  undirectedRouteIds: string[];
   message: string;
 }
 
@@ -38,10 +39,10 @@ export function findJunctionDiagnostics(project: ProjectSnapshot): JunctionDiagn
       if (!incoming.length || !outgoing.length) return true;
       return incoming.some((id) => routeDirectionAtDevice(related.find((route) => route.id === id)!, device.id) === 'outgoing') || outgoing.some((id) => routeDirectionAtDevice(related.find((route) => route.id === id)!, device.id) === 'incoming');
     }).map((group) => group.id);
-    const undirected = related.filter((route) => routeDirectionAtDevice(route, device.id) === 'undirected').length;
-    if (!unassignedRouteIds.length && !invalidGroupIds.length && !undirected) return [];
-    const parts = [unassignedRouteIds.length ? `${unassignedRouteIds.length} unassigned or multiply assigned route${unassignedRouteIds.length === 1 ? '' : 's'}` : '', invalidGroupIds.length ? `${invalidGroupIds.length} incomplete correspondence group${invalidGroupIds.length === 1 ? '' : 's'}` : '', undirected ? `${undirected} route${undirected === 1 ? '' : 's'} without one-way flow` : ''].filter(Boolean);
-    return [{ device, unassignedRouteIds, invalidGroupIds, message: parts.join(' · ') }];
+    const undirectedRouteIds = related.filter((route) => routeDirectionAtDevice(route, device.id) === 'undirected').map((route) => route.id);
+    if (!unassignedRouteIds.length && !invalidGroupIds.length && !undirectedRouteIds.length) return [];
+    const parts = [unassignedRouteIds.length ? `${unassignedRouteIds.length} unassigned or multiply assigned route${unassignedRouteIds.length === 1 ? '' : 's'}` : '', invalidGroupIds.length ? `${invalidGroupIds.length} incomplete correspondence group${invalidGroupIds.length === 1 ? '' : 's'}` : '', undirectedRouteIds.length ? `${undirectedRouteIds.length} route${undirectedRouteIds.length === 1 ? '' : 's'} without one-way flow` : ''].filter(Boolean);
+    return [{ device, unassignedRouteIds, invalidGroupIds, undirectedRouteIds, message: parts.join(' · ') }];
   });
 }
 

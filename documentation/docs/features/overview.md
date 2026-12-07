@@ -51,7 +51,12 @@ living spaces, technical rooms, wet rooms, circulation, or exterior areas.
 
 ## OVERVIEW 04 · Filtered asset inventory
 
-**Asset inventory** lists devices and routes with four filters:
+The **Assets** tab opens the **Technical register**, with text search and
+filters for asset type, service, route kind, status, and floor. Matching totals
+and a reset action make the current scope explicit. Expand the list to inspect
+more entries.
+
+The main filters include:
 
 | Filter | Available choices |
 | --- | --- |
@@ -65,6 +70,14 @@ show subtype or kind, test status, geometric length, and installation status.
 Use these filters before a site visit to prepare a focused list of the assets
 that need installation, testing, or verification.
 
+## OVERVIEW 05 · Installation and documentation
+
+The readiness panel summarizes recorded installation progress and documentation
+coverage. Counts include measurements, attached photos, and export presets.
+Building-level summaries compare room counts, devices, and route lengths by
+floor. These indicators reflect the entered project data and support review
+before a site visit.
+
 ## Suggested review sequence
 
 1. Check the house, wall, device, and route totals for obvious omissions.
@@ -73,5 +86,5 @@ that need installation, testing, or verification.
 4. Open Rooms & zones to confirm room assignments.
 5. Return to the editor for corrections, then reopen Overview to verify them.
 
-Project health checks live under [Settings](settings.md), while printable output
+Project health checks open from **Diagnostics** in the header, while printable output
 is covered in [Exports and field output](exports.md).

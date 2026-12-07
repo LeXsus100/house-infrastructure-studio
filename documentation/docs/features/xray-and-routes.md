@@ -118,7 +118,7 @@ configured bend radius would produce an awkward pair of closely spaced turns.
 
 ## ROUTE 04 · Gravity grades for pipes and ducts
 
-Version 0.3.0 adds project-level gravity grades for pipe and duct routes.
+Project-level gravity grades control pipe and duct routes.
 Settings stores the minimum percentage, and the route uses the selected flow
 direction to determine its fall. The default pipe grade is 1%, and the default
 duct grade is 0.5%.
@@ -156,7 +156,7 @@ require more space.
 
 ## ROUTE 07 · Diagnostics and coordinated repair
 
-**Settings → Project diagnostics** gathers several checks in one review area:
+**Diagnostics** gathers several checks in one review area:
 
 - route layout opportunities and remaining clearance conflicts;
 - cable runs beyond the 10 m target plus 1 m tolerance;

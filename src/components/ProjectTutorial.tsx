@@ -58,8 +58,8 @@ export function ProjectTutorial({ projectId }: { projectId: string }) {
     { selector: '.viewport-column', title: t('3D workspace'), description: t('Draw and select in the model. Orbit with right drag, pan with middle drag, and zoom with the wheel.') },
     { selector: '[data-tutorial="properties-toggle"]', title: t('Properties and dimensions'), description: t('Selecting an object opens Properties automatically. Use this small control to collapse or restore the panel.') },
     { selector: '.overview-nav', title: t('Project overview'), description: t('Open the complete project report with quantities, route inventory, rooms, assets, and interactive summaries.') },
-    { selector: '.light-nav', title: t('Lighting view'), description: t('Inspect light points, switches, and their documented cable continuity on the active level.') },
-    { selector: '.settings-nav', title: t('Project rules'), description: t('Settings contains route planning, bend radii, clearances, appearance, device defaults, and project diagnostics.') },
+    { selector: '.diagnostics-nav', title: t('Project diagnostics'), description: t('Review route clearances, connection continuity, unconnected devices, and lighting checks from one place.') },
+    { selector: '.settings-nav', title: t('Project rules'), description: t('Settings contains drafting, route planning, appearance, device defaults, and local application options.') },
     { selector: '[data-tutorial="workspace-mode"]', title: t('Edit and view workspaces'), description: t('Edit enables creation and properties. View hides both sidebars and keeps the model navigation-only.') },
     { selector: '.xray-toggle', title: t('Inspect concealed services'), description: t('X-ray makes structures transparent and enables route selection. Press X to toggle it quickly.') },
     { selector: '[data-tutorial="2d-view"]', title: t('2D plan view'), description: t('Toggle a fixed orthographic top view for precise plan editing, then switch it off to return to 3D perspective.') }

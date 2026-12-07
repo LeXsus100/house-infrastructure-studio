@@ -49,6 +49,17 @@ export interface FloorBlueprint {
   scaleLinePx?: [Vec2, Vec2];
   /** Real length assigned to scaleLinePx, in integer millimetres. */
   scaleLineLengthMm?: number;
+  /** Confirmed scale provenance is independent of later position-only registrations. */
+  scaleReference?: { floorId: Id; scaleMmPerPixel: number };
+  /** Explicit image registration; opening a project never changes this transform. */
+  registration?: {
+    referenceFloorId: Id;
+    pointPx: Vec2;
+    referencePointPx: Vec2;
+    directionPointPx?: Vec2;
+    referenceDirectionPointPx?: Vec2;
+    matchScale: boolean;
+  };
 }
 
 export interface Floor {
@@ -132,6 +143,9 @@ export interface RackModulePort {
   face: 'front' | 'back';
   row: number;
   column: number;
+  /** Optional free placement across the selected face, normalized from -1 to 1. */
+  positionX?: number;
+  positionY?: number;
   networkSpeed?: string;
   poe?: 'none' | 'passive' | '802.3af' | '802.3at' | '802.3bt';
   maximumPowerW?: number;
@@ -144,6 +158,19 @@ export interface RackModulePort {
   /** Optional patch from this internal module to a port exposed by the rack device. */
   externalPortId?: Id;
   notes: string;
+}
+
+export interface RackCableExit {
+  /** Cabinet face containing the cable-management opening. */
+  face: MountingFace;
+  /** Horizontal and vertical placement on that face, normalized from -1 to 1. */
+  horizontal: number;
+  vertical: number;
+  /** Clear size of the shared cable exit. */
+  widthMm: number;
+  heightMm: number;
+  /** Managed lead length extending outward from the cabinet face. */
+  managementDepthMm: number;
 }
 
 export interface RackModule {
@@ -166,6 +193,8 @@ export interface RackConfiguration {
   layoutVersion?: number;
   totalUnits: number;
   modules: RackModule[];
+  /** Every house-facing rack route must leave through this managed opening. */
+  cableExit?: RackCableExit;
 }
 
 /** Two floor-specific routes that continue through one physical lane in a service riser. */
@@ -196,7 +225,11 @@ export interface DeviceType {
   family: 'device' | 'structure' | 'furniture' | 'transition';
   defaultBackFace: MountingFace;
   defaultAssociation: AssociationType;
+  /** Regular polygon column variant; omitted for ordinary device types. */
+  polygonSides?: number;
   defaultPorts: DevicePortTemplate[];
+  /** Editable template cloned into every newly placed rack of this type. */
+  defaultRackConfiguration?: RackConfiguration;
   unlimitedPorts?: boolean;
   defaultPortSpaceMm?: number;
   custom: boolean;
@@ -256,7 +289,7 @@ export interface RoutePoint extends Vec3 {
    * Geometry sampled by the planner for a smooth crossing overpass. These
    * points describe the installed curve but are not user-authored turns.
    */
-  automatic?: 'crossing-clearance';
+  automatic?: 'crossing-clearance' | 'rack-cable-exit';
 }
 
 export interface Route {

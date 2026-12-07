@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imagePdf } from '../src/lib/pdf';
+import { imagePagesPdf, imagePdf } from '../src/lib/pdf';
 
 describe('local image PDF export', () => {
   it('creates a self-contained single-page PDF with the requested paper size', async () => {
@@ -12,5 +12,14 @@ describe('local image PDF export', () => {
     expect(text).toContain('/Subtype /Image');
     expect(text).toContain('startxref');
     expect(data.includes(0xd8)).toBe(true);
+  });
+
+  it('creates one PDF page for each supplied wall side', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const blob = imagePagesPdf([{ jpeg, imageWidth: 2, imageHeight: 2 }, { jpeg, imageWidth: 2, imageHeight: 2 }], 842, 595);
+    const text = new TextDecoder().decode(await blob.arrayBuffer());
+    expect(text).toContain('/Count 2');
+    expect(text.match(/\/Type \/Page\b/g)).toHaveLength(2);
+    expect(text.match(/\/Subtype \/Image/g)).toHaveLength(2);
   });
 });

@@ -29,7 +29,7 @@ Route planning controls path selection, physical separation, and identification.
 - **Floor route offset** sets the buried reference plane below the finished
   floor.
 - **Pipe gravity slope** and **Duct gravity slope** define the flow-oriented
-  minimum grade used by 0.3.0 route geometry.
+  minimum grade used by route geometry.
 
 ### Stack, priority, and size
 
@@ -58,6 +58,10 @@ and route direction motion. The motion control offers **Animated** and **Off**;
 it changes the direction markers shown on directed routes in X-ray.
 
 ## SETTINGS 03 · Appearance
+
+**Administration → Interface colour palette** offers Emerald, Ocean, Cobalt, Violet, Magenta,
+Rose, Amber, Copper, Teal, and Slate accents alongside light, dark, and system
+themes. Palette choice stays in the current browser or desktop profile.
 
 Every service category has an editable project display colour and a text
 pattern. Labels and patterns keep services identifiable when colours appear
@@ -89,9 +93,11 @@ records can include label, service, direction, speed, PoE, voltage, power, and
 media details. The prepared rack starts at 800 mm wide and 1000 mm deep with an
 editable 22U layout.
 
-## SETTINGS 05 · Project diagnostics
+## SETTINGS 05 · Diagnostics access
 
-Diagnostics groups the current model checks into five areas:
+Open **Diagnostics** in the application header. The dialog groups findings into
+**Routes & clearances**, **Connections & continuity**, and **Lighting**. These
+areas cover:
 
 1. route layout and physical clearance;
 2. cable length beyond the 11 m accepted review limit;

@@ -1,0 +1,375 @@
+/* Technical drafting visual system. Geometry/interaction styles remain in styles.css.
+   This final stylesheet owns presentation across the application, not the 3D model. */
+:root {
+  --bg: #191b1d; --surface: #222426; --surface-2: #282b2d; --surface-3: #333638;
+  --line: #414648; --line-strong: #666d70; --text: #f0f1ee; --muted: #b0b6b6;
+  --accent: #91c6b8; --accent-deep: #2b413b; --accent-text: #13231e; --focus: #b2dfd2;
+  --shadow: none;
+}
+:root[data-theme='light'] {
+  --bg: #e8e8e3; --surface: #f8f7f3; --surface-2: #efeeea; --surface-3: #e2e3dd;
+  --line: #c9ccc5; --line-strong: #909890; --text: #242927; --muted: #58635f;
+  --accent: #386e61; --accent-deep: #e0ebe5; --accent-text: #ffffff; --focus: #386e61;
+  --shadow: none;
+}
+
+/* Squared controls and surfaces; circles are reserved for spatial markers,
+   colour swatches and radio controls, never for decoration or status badges. */
+#root *, #root *::before, #root *::after { border-radius: 0 !important; }
+#root :is(.calibration-point, .alignment-point, .alignment-image i, .device-color-field input[type='color']) { border-radius: 50% !important; }
+#root .device-color-field input[type='color']::-webkit-color-swatch { border-radius: 50% !important; }
+body { font-size: 13px; }
+.opening-width-backdrop { background: transparent; }
+.opening-width-input { width: 245px; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--surface); }
+.opening-width-input label { display: flex; align-items: center; gap: 10px; }
+.opening-width-input input { min-width: 0; }
+.opening-width-input .input-with-suffix { flex: 1; min-width: 0; }
+
+/* Blueprint setup keeps calibration actions visible and previews at their true aspect. */
+.blueprint-calibration { min-width: 0; }
+.blueprint-save-scale { align-self: end; white-space: nowrap; }
+.alignment-intro { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding-top: 14px; }
+.alignment-intro p { width: 100%; margin: 0; }
+.alignment-dialog-content { overflow-y: auto; min-height: 0; }
+.alignment-dialog-content .alignment-images { overflow: visible; }
+.alignment-images section > header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.alignment-images section > header h3 { flex: 1; margin: 0; }
+.alignment-images section > header span { color: var(--muted); }
+.alignment-image-scroll { height: min(36vh, 360px); }
+.alignment-image i { font-size: 13px; font-family: var(--font-bold); line-height: 1; }
+.alignment-scale-review { margin: 0 16px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.alignment-scale-review p { margin: 0 0 8px; font-size: 14px; }
+.compact-alignment-check { padding: 10px 0; flex-shrink: 0; }
+.compact-alignment-check > small { display: block; font-size: 13px; }
+.alignment-scale-target { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.alignment-scale-target label { display: flex; align-items: center; gap: 10px; }
+.alignment-scale-target select { width: auto; min-width: 180px; }
+.alignment-scale-target output { font-family: var(--font-bold); color: var(--accent); }
+.text-warning { color: #d99729; }
+.blueprint-registration-preview { margin: 0 16px 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.blueprint-registration-preview h3 { margin: 0 0 8px; }
+.blueprint-registration-preview svg { display: block; width: 100%; height: 260px; background: #fff; }
+.blueprint-registration-preview small { display: block; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.blueprint-alignment-dialog > header strong { display: flex; align-items: center; gap: 7px; }
+.blueprint-alignment-dialog > footer .alignment-open-preview { margin-right: auto; }
+.alignment-preview-backdrop { z-index: 210; }
+.alignment-preview-dialog { width: 96vw; height: 94vh; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); border: 1px solid var(--line-strong); }
+.alignment-preview-dialog > header, .alignment-preview-dialog > footer { display: flex; align-items: center; gap: 12px; padding: 12px 16px; flex-shrink: 0; }
+.alignment-preview-dialog > header { border-bottom: 1px solid var(--line); justify-content: space-between; }
+.alignment-preview-dialog > header strong { font-size: 19px; }
+.alignment-preview-dialog > footer { border-top: 1px solid var(--line); }
+.alignment-preview-dialog > footer > span { flex: 1; color: var(--muted); font-size: 13px; }
+.alignment-preview-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+.alignment-preview-zoom, .alignment-preview-blend { display: flex; align-items: center; gap: 8px; }
+.alignment-preview-zoom output { min-width: 46px; text-align: center; }
+.alignment-preview-blend input { width: 140px; min-height: 20px; padding: 0; border: 0; background: transparent; }
+.alignment-preview-blend output { min-width: 34px; }
+.alignment-preview-legend { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; padding: 0 16px 10px; font-size: 13px; }
+.alignment-preview-legend > span { display: inline-flex; gap: 6px; align-items: center; }
+.alignment-preview-legend i { width: 18px; height: 3px; }
+.alignment-preview-legend .reference { background: #a64026; }
+.alignment-preview-legend .current { background: #0d66bf; }
+.alignment-preview-legend small { margin-left: auto; color: var(--muted); font-size: 13px; }
+.alignment-preview-viewport { flex: 1; min-height: 0; overflow: auto; margin: 0 16px; border: 1px solid var(--line-strong); background: #fff; cursor: grab; overscroll-behavior: contain; touch-action: none; overflow-anchor: none; }
+.alignment-preview-canvas { margin: 0 auto; user-select: none; }
+.alignment-preview-canvas svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+@media (max-width: 850px) { .alignment-preview-dialog > footer { flex-wrap: wrap; } .alignment-preview-dialog > footer > span { flex-basis: 100%; } }
+.app-shell { grid-template-rows: 58px minmax(0,1fr) 28px; }
+button, input, select, textarea { min-height: 32px; }
+button { padding: 6px 10px; }
+input, select, textarea { background: var(--surface); }
+input[type='range'] { min-height: 20px; }
+input[type='checkbox'], input[type='radio'] { min-height: 0; accent-color: var(--accent); }
+input[type='color'] { min-height: 24px; }
+small { line-height: 1.5; }
+h2 { color: var(--muted); font-size: 12px; letter-spacing: .08em; }
+h3 { font-size: 14px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+/* Flat navigation, clear active states, no enclosing segmented-control boxes. */
+.top-toolbar { background: var(--surface); box-shadow: none; border-bottom: 1px solid var(--line-strong); min-height: 58px; }
+.brand strong { font-size: 25px; letter-spacing: -.035em; }
+.brand-area > button, .toolbar-actions > button, .toolbar-menu-trigger { background: transparent; border-color: transparent; }
+.brand-area > button { min-height: 38px; }
+.brand-area > button.active { background: transparent; color: var(--accent); border-bottom: 2px solid var(--accent); }
+.workspace-mode-control, .theme-control, .language-control, .segmented, .device-settings-tabs, .wall-side-selector { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.workspace-mode-control button.active, .theme-control button.active, .language-control button.active, .wall-side-selector button.active, .device-settings-tabs button.active { background: var(--accent-deep); color: var(--text); border-bottom: 2px solid var(--accent); }
+.toolbar-actions > button.active { color: var(--accent); background: var(--accent-deep); border-color: var(--line); }
+.toolbar-menu, .toolbar-menu-popover, .sidebar-section-popover { box-shadow: none; border-color: var(--line-strong); background: var(--surface); }
+.toolbar-menu-option { padding-block: 10px; }
+
+/* Floating editor palettes retain their current collapse and overlay behaviour. */
+.sidebar, .properties-panel, .lighting-sidebar, .lighting-panel { box-shadow: none; border-color: var(--line-strong); background: var(--surface); }
+.panel-heading { background: var(--surface); backdrop-filter: none; min-height: 46px; }
+.panel-heading span { font-size: 15px; }
+.tool-grid button { background: transparent; border: 1px solid var(--line); }
+.tool-grid button.active { color: var(--text); background: var(--accent-deep); border: 1px solid var(--accent); }
+.floor-switcher-buttons { grid-template-columns: minmax(0,1fr); }
+.sidebar-browser-launcher { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); }
+.sidebar-browser-launcher button { gap: 8px; padding: 6px 8px; }
+.sidebar-browser-launcher button em { margin-left: 6px; white-space: nowrap; font-size: 11px; }
+.workspace-grid.editor-workspace, .workspace-grid.lighting-workspace { --editor-left-expanded: 280px; }
+.app-shell { grid-template-rows: 58px minmax(0,1fr) auto; }
+.status-bar { min-height: 36px; gap: 12px; padding-block: 5px; }
+.status-notice { flex: 0 1 180px; }
+.status-tool-instruction { flex: 1 1 300px; min-width: 180px; margin-left: auto; text-align: right; white-space: normal; font-size: 12px; line-height: 1.4; font-style: italic; color: var(--text); }
+@media (max-width: 1200px) { .status-bar > span:nth-child(3), .status-bar > span:nth-child(4) { display: none; } }
+.field > span, .field-label, .properties-panel label { font-size: 12px; }
+.floor-switcher-heading { font-size: 12px; }
+.floor-level-button.active, .level-list button.active { background: var(--accent-deep); color: var(--text); border-color: transparent; border-left: 3px solid var(--accent); box-shadow: none; }
+.status-bar { font-size: 12px; border-top-color: var(--line); }
+
+/* Consistent dialog frame. No blur, gradients or promotional display effects. */
+.modal-backdrop { backdrop-filter: none; background: rgba(0,0,0,.4); }
+[role='dialog'] { box-shadow: none !important; border-color: var(--line-strong); }
+[role='dialog'] > header { padding: 16px 20px; min-height: 62px; }
+[role='dialog'] > header strong, .diagnostics-dialog > header > div > strong, .settings-dialog-structured > header > strong { font-size: 22px; letter-spacing: -.025em; }
+[role='dialog'] > header > button { min-height: 30px; min-width: 30px; }
+[role='dialog'] > footer { padding: 12px 20px; }
+.settings-layout { grid-template-columns: 248px minmax(0,1fr); }
+.settings-layout > nav { background: var(--surface); padding: 16px 12px; }
+.settings-layout > nav button { background: transparent; border-color: transparent; padding: 12px 10px; min-height: 46px; }
+.settings-layout > nav button.active { color: var(--text); background: var(--accent-deep); border-left: 3px solid var(--accent); box-shadow: none; }
+.settings-layout > nav button strong { font-size: 13px; }
+.settings-layout > nav button small { font-size: 12px; line-height: 1.4; }
+.settings-nav-group-label { font-size: 11px; letter-spacing: .09em; }
+.settings-page { padding: 22px; }
+.settings-page-heading { gap: 12px; margin-bottom: 20px; padding-bottom: 16px; }
+.settings-page-heading h2 { font-size: 21px; line-height: 1.25; }
+.settings-page-heading p, .settings-page article > p, .setting-card-heading > span > small { font-size: 13px; }
+.settings-page article { background: transparent; padding: 16px 0; border: 0; border-top: 1px solid var(--line); }
+.settings-page article.device-settings-card { border: 1px solid var(--line); }
+.settings-page article h3 { font-size: 15px; }
+.settings-page label, .settings-page .field > span { font-size: 12px; }
+.settings-page small, .settings-page .help-target::after { font-size: 12px; }
+.settings-card-grid { column-gap: 24px; row-gap: 12px; }
+
+/* Icons stand on their own, without decorative tiles. */
+.settings-page-heading > i, .setting-card-heading > i, .diagnostic-group > header > i,
+.diagnostic-issue-card .diagnostic-issue-icon, .diagnostics-lighting-icon,
+.overview-section-heading > i, .overview-kpi-icon, .rack-cable-exit-editor > header > i,
+.route-port-card > i { border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.settings-page-heading > i { width: 24px; height: 28px; }
+.overview-section-number { background: transparent; border: 0; }
+
+/* Blueprint setup: one workspace with open rows, not nested status cards. */
+.level-manager-dialog { width: min(1280px,96vw); }
+.level-manager-body { grid-template-columns: 248px minmax(0,1fr); }
+.level-manager-body > aside { background: var(--surface); padding: 20px 14px; }
+.level-manager-body > main { padding: 8px 24px 20px; }
+.level-manager-body main > section { margin: 0; padding: 20px 0; background: transparent; border: 0; border-bottom: 1px solid var(--line); }
+.level-manager-body h2 { font-size: 15px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.level-list button { background: transparent; border-color: transparent; padding: 12px 10px; }
+.level-list button strong { font-size: 15px; }
+.level-order-actions { padding-top: 16px; border-top: 1px solid var(--line); }
+.level-order-actions button { background: transparent; border-color: transparent; justify-content: flex-start; }
+.blueprint-summary-card { margin: 0 0 12px; padding: 10px 0; border: 0; background: transparent; }
+.blueprint-overview-preview { display: flex; width: 100%; height: clamp(150px,22vh,240px); padding: 12px; margin: 0 0 12px; background: var(--surface-2); border: 1px solid var(--line); cursor: zoom-in; }
+.blueprint-overview-preview img { width: 100%; height: 100%; object-fit: contain; }
+.blueprint-status-row { gap: 10px 20px; margin: 8px 0 16px; }
+.blueprint-status-row span { padding: 0; border: 0; background: transparent; font-size: 12px; }
+.blueprint-status-row span.complete { color: var(--text); }
+.blueprint-status-row span.complete::before { content: '✓'; color: var(--accent); margin-right: 6px; }
+.blueprint-aligned-status { border: 0; padding: 10px 0; background: transparent; color: var(--text); }
+.blueprint-aligned-status > svg { color: var(--accent); }
+.blueprint-align-action { border: 0; border-top: 1px solid var(--line); padding: 16px 0; margin: 0; background: transparent; }
+.blueprint-align-action p { font-size: 13px; }
+.adjacent-blueprint-setting { background: transparent; padding: 14px 0; border: 0; border-top: 1px solid var(--line); }
+.blueprint-appearance-row { gap: 20px; }
+.blueprint-opacity { gap: 10px; }
+.blueprint-appearance-row > .text-danger { background: transparent; border-color: transparent; }
+.blueprint-settings > .section-title-row p { font-size: 13px; color: var(--muted); }
+.blueprint-preview-controls button, .blueprint-calibration-dialog .blueprint-status-row span { font-size: 12px; }
+.blueprint-mode-buttons button.active { color: var(--text); background: var(--accent-deep); }
+
+/* Diagnostics: the issue is the card. Headings, guidance and metadata stay open. */
+.diagnostics-pages .settings-page { padding: 24px; }
+.diagnostics-page-heading h2 { font-size: 22px; }
+.diagnostics-page-heading p { font-size: 14px; }
+.diagnostic-stats { gap: 0; margin-bottom: 24px; padding: 8px 0 18px; border-bottom: 1px solid var(--line); }
+.diagnostic-stats > span { border: 0; border-right: 1px solid var(--line); background: transparent; padding: 4px 16px; min-height: 42px; }
+.diagnostic-stats > span:first-child { padding-left: 0; }
+.diagnostic-stats > span:last-child { border-right: 0; }
+.diagnostic-stats strong { font-size: 28px; }
+.diagnostic-stats small { font-size: 13px; }
+.settings-page article.diagnostic-group { border: 0; padding: 0; overflow: visible; margin: 20px 0; background: transparent; }
+.diagnostic-group > header { background: transparent; padding: 10px 0; grid-template-columns: 22px minmax(0,1fr) auto; border: 0; }
+.diagnostic-group > header h3 { font-size: 17px; }
+.diagnostic-group > header small { font-size: 13px; }
+.diagnostic-group > header > em, .diagnostics-layout > nav button > em { background: transparent !important; border: 0; box-shadow: none !important; color: var(--muted); padding: 0; font-size: 14px; }
+.diagnostics-layout > nav button > em.has-findings { color: var(--text); }
+.diagnostic-issue-list { background: transparent; padding: 4px 0; gap: 12px; }
+.diagnostic-issue-card { padding: 16px; gap: 12px; background: var(--surface); border-color: var(--line-strong); grid-template-columns: 22px minmax(0,1fr) auto; }
+.diagnostic-issue-icon { width: 22px; height: 24px; }
+.diagnostic-issue-content > header { gap: 8px 14px; }
+.diagnostic-issue-content > header > strong { font-size: 15px; }
+.diagnostic-issue-content > header > em { border: 0; background: transparent; padding: 0; font-size: 11px; }
+.diagnostic-issue-content > p { font-size: 13px; line-height: 1.6; margin: 8px 0; }
+.diagnostic-guidance { gap: 10px 20px; }
+.diagnostic-guidance > span { padding: 0; background: transparent; gap: 3px; }
+.diagnostic-guidance b { font-size: 12px; }
+.diagnostic-guidance small { font-size: 12px; }
+.diagnostic-meta { gap: 4px 16px; margin-top: 12px; }
+.diagnostic-meta > span { border: 0; background: transparent; padding: 0; font-size: 12px; white-space: normal; }
+.diagnostic-issue-action { min-width: 0; background: transparent; border-color: transparent; padding: 6px 0; }
+.diagnostic-empty { border: 0; background: transparent; padding: 10px 0; }
+.diagnostic-empty strong { font-size: 13px; font-weight: 400; }
+.diagnostics-footer-note { font-size: 12px; }
+
+/* Overview retains meaningful section panels but drops decorative nested badges. */
+.overview-page { background: var(--bg); }
+.overview-section-heading { grid-template-columns: 24px 26px minmax(0,1fr); }
+.overview-panel, .overview-workspace, .overview-kpi { box-shadow: none; }
+.overview-panel-heading { background: transparent; }
+.overview-panel-heading p, .overview-section-heading p, .overview-workspace > header p { font-size: 14px; }
+.overview-kpi-icon { width: 28px; }
+.overview-kpi { background: var(--surface); }
+.overview-zone { padding: 18px 0; border: 0; border-top: 1px solid var(--line); background: transparent; box-shadow: none; }
+.device-type-navigator { background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 12px 0 18px; }
+.device-type-counter { border: 0; background: transparent; }
+.rack-preset-note, .route-port-position-status { border: 0; background: transparent; padding-inline: 0; font-size: 12px; }
+.rack-module-editor, .rack-port-fields, .rack-port-placement { background: transparent; border: 0; border-top: 1px solid var(--line); }
+.photo-dialog { grid-template-rows: 62px minmax(0,1fr); }
+.editor-workspace > .left-sidebar, .editor-workspace > .properties-panel,
+.lighting-workspace > .left-sidebar, .lighting-workspace > .properties-panel { box-shadow: none; }
+.catalog-symbol, .empty-icon { border: 0; background: transparent; }
+.floor-switcher-buttons button strong { background: transparent; }
+.overview-status { background: transparent !important; border: 0; padding: 0; min-width: 0; justify-content: flex-start; font-size: 12px; }
+.overview-room-stats > span, .lighting-summary > div { background: transparent; border: 0; }
+.lighting-summary > div + div { border-left: 1px solid var(--line); }
+.project-card-icon { background: transparent; border: 0; }
+.metric-card, .lighting-ok, .lighting-trace { border: 0; background: transparent; padding-inline: 0; }
+.tool-hint, .lighting-notes, .lighting-manager-note, .lighting-targets small,
+.device-settings-summary small, .device-settings-summary em,
+.rack-settings-heading p, .route-advanced-card > summary small { font-size: 12px; line-height: 1.5; }
+.port-card, .route-point-wrap { background: transparent; border: 0; border-top: 1px solid var(--line); padding: 10px 0; }
+.diagnostic-empty { color: var(--accent); }
+.diagnostic-issue-card[data-tone='warning'] .diagnostic-issue-content > header > em { color: #e5ad68; }
+.diagnostic-issue-card[data-tone='opportunity'] .diagnostic-issue-content > header > em { color: #c1ade5; }
+:root[data-theme='light'] .diagnostic-issue-card[data-tone='warning'] .diagnostic-issue-content > header > em { color: #8b4e12; }
+:root[data-theme='light'] .diagnostic-issue-card[data-tone='opportunity'] .diagnostic-issue-content > header > em { color: #7153a0; }
+
+@media (max-width: 1600px) {
+  .toolbar-actions > button > span, .toolbar-menu-trigger > span { display: none; }
+}
+
+@media (max-width: 1100px) {
+  .brand strong { font-size: 21px; }
+  .settings-layout, .level-manager-body { grid-template-columns: 210px minmax(0,1fr); }
+  .diagnostic-issue-card { grid-template-columns: 22px minmax(0,1fr); }
+  .diagnostic-issue-action { grid-column: 2; justify-self: start; }
+  .diagnostic-guidance { grid-template-columns: 1fr; }
+  .blueprint-appearance-row { flex-wrap: wrap; gap: 8px; }
+}
+@media (max-width: 800px) {
+  .diagnostic-stats { grid-template-columns: 1fr; gap: 8px; }
+  .diagnostic-stats > span { padding: 4px 0; border-right: 0; }
+}
+
+/* Compact drafting-key badges shared by the toolbar and creation tools. */
+.toolbar-actions > .workspace-mode-control { margin-inline: 8px 0; gap: 4px; }
+.toolbar-actions > .workspace-view-separator { flex: 0 0 1px; margin-inline: 8px; height: 22px; background: var(--line-strong); }
+.toolbar-actions .xray-toggle kbd,
+.left-sidebar .tool-button kbd {
+  display: inline-grid; place-items: center; box-sizing: border-box;
+  width: 15px; height: 15px; min-width: 15px; padding: 0;
+  line-height: 1; font-size: 10px; font-weight: 700; color: inherit;
+  flex-shrink: 0; letter-spacing: 0; text-align: center;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+  background: transparent;
+}
+.toolbar-actions .xray-toggle kbd > span,
+.left-sidebar .tool-button kbd > span {
+  display: block; font: inherit; line-height: 1; transform: translateY(1px);
+}
+/* Centre the visible capital, rather than Manrope's ascent/descent line box. */
+@supports (text-box-trim: trim-both) {
+  .toolbar-actions .xray-toggle kbd > span,
+  .left-sidebar .tool-button kbd > span {
+    text-box-trim: trim-both; text-box-edge: cap alphabetic; transform: none;
+  }
+}
+.panel-actions .copy-to-floors { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 7px; }
+.floor-copy-dialog { width: min(460px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line); box-shadow: 0 16px 60px #0005; padding: 20px; }
+.floor-copy-dialog header, .floor-copy-dialog h2, .floor-copy-dialog footer { display: flex; align-items: center; gap: 10px; }
+.floor-copy-dialog header { justify-content: space-between; }
+.floor-copy-dialog h2 { font-size: 18px; margin: 0; }
+.floor-copy-dialog p { font-size: 14px; color: var(--muted); line-height: 1.5; }
+.floor-copy-options { display: grid; margin: 16px 0; }
+.floor-copy-options label { display: flex; gap: 12px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.floor-copy-options label.unavailable { cursor: default; color: var(--muted); }
+.floor-copy-options span { display: grid; gap: 4px; }
+.floor-copy-options label > input { width: 16px; height: 16px; min-height: 0; flex: 0 0 16px; margin: 0; }
+.floor-copy-options label > span { flex: 1; min-width: 0; }
+.floor-copy-options small { font-size: 13px; }
+.floor-copy-dialog footer { justify-content: flex-end; margin-top: 20px; }
+
+/* A focused, two-step catalogue replaces the creation sidebar while placing. */
+.editor-workspace > .device-catalogue-sidebar { display: flex; flex-direction: column; overflow: hidden; }
+.device-catalogue-heading { display: flex; align-items: center; gap: 7px; padding: 10px; border-bottom: 1px solid var(--line); }
+.device-catalogue-heading strong { flex: 1; font-size: 14px; }
+.device-catalogue-heading button { padding: 4px; min-width: 28px; background: transparent; }
+.catalogue-search { display: flex; align-items: center; gap: 7px; margin: 10px; padding-inline: 8px; border: 1px solid var(--line); }
+.catalogue-search input { width: 0; min-width: 0; flex: 1; padding-inline: 0; border: 0; background: transparent; font-size: 13px; }
+.catalogue-search button { border: 0; padding: 2px; min-height: 24px; background: transparent; }
+.device-catalogue-body { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.catalogue-category-menu { display: grid; grid-template-columns: minmax(0,1fr); padding: 0 8px 8px; }
+.catalogue-category-menu button { display: flex; justify-content: flex-start; gap: 9px; padding: 9px 5px; background: transparent; border: 0; border-bottom: 1px solid var(--line); }
+.catalogue-category-menu button > span { flex: 1; text-align: left; font-size: 13px; }
+.catalogue-category-menu small, .device-category-heading small { color: var(--muted); font-size: 12px; }
+.catalogue-category-menu svg { flex-shrink: 0; color: var(--accent); }
+.device-category-heading { display: flex; align-items: center; gap: 8px; padding: 0 10px 8px; }
+.device-category-heading button { padding: 5px; background: transparent; }
+.device-category-heading strong { flex: 1; font-size: 14px; }
+.device-choice-list { padding: 0 8px 8px; }
+.device-choice-list h3 { margin: 10px 5px 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.device-choice { display: flex; gap: 9px; width: 100%; padding: 9px 5px; justify-content: flex-start; border: 0; background: transparent; }
+.device-choice > span { flex: 1; min-width: 0; text-align: left; }
+.device-choice strong { font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.device-choice small { display: block; color: var(--muted); margin-top: 3px; font-size: 12px; }
+.device-choice svg { flex-shrink: 0; }
+.device-choice.active { color: var(--text); background: var(--accent-deep); }
+.device-choice.active strong { font-weight: 700; }
+.device-choice.active > svg { color: var(--accent); }
+.catalogue-placement { padding: 10px; border-top: 1px solid var(--line-strong); flex-shrink: 0; }
+.catalogue-placement > div:first-child { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.catalogue-placement > div:first-child > strong { font-size: 12px; color: var(--muted); font-weight: 400; }
+.catalogue-placement button { font-size: 12px; }
+.catalogue-placement p { font-size: 13px; font-weight: 700; margin: 6px 0 3px; }
+.catalogue-placement > small { color: var(--muted); font-size: 12px; }
+.catalogue-mount-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; margin-top: 9px; }
+.catalogue-preview-backdrop { position: fixed; }
+.catalogue-preview-dialog { width: min(660px,calc(100vw - 32px)); padding: 16px; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); }
+.catalogue-preview-dialog header, .catalogue-preview-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.catalogue-preview-dialog .object-preview-3d { height: min(400px,55vh); margin-block: 12px; }
+.catalogue-preview-dialog footer { justify-content: flex-end; }
+.catalogue-preview-dialog, .catalogue-preview-dialog * { border-radius: 0; }
+
+/* Device properties: identity stays out of the way; placement is a clear form. */
+.device-name-field.compact-device-name { display: block; }
+.device-name-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.device-name-heading label { color: var(--muted); font-size: 13px; }
+.device-name-heading .identity-disclosure { min-height: 23px; padding: 2px 4px; background: transparent; border-color: transparent; }
+.properties-content.locked .device-name-heading .identity-disclosure { pointer-events: auto; }
+.device-name-input { display: flex; align-items: stretch; gap: 6px; }
+.device-name-input input { min-width: 0; flex: 1; width: 0; font-size: 14px; font-weight: 700; }
+.device-name-input button { flex: 0 0 32px; padding: 5px; background: transparent; }
+.device-name-input button[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
+.device-identity-more { margin-top: 12px; }
+.device-association-control > span, .placement-group-label { color: var(--muted); font-size: 13px; }
+.device-association-control > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; margin-top: 6px; }
+.device-association-control button { font-size: 12px; }
+.placement-group-label { display: flex; align-items: center; gap: 6px; margin: 14px 0 7px; }
+.device-placement-section .placement-grid { gap: 6px; }
+.device-placement-section .placement-grid .field { font-size: 12px; }
+.device-placement-section .placement-grid input { font-size: 13px; }
+.placement-adjustments { display: grid; gap: 7px; padding-top: 8px; border-top: 1px solid var(--line); }
+.placement-adjustments > .field { display: grid; grid-template-columns: minmax(0,1fr) minmax(58px,30%); align-items: center; gap: 8px; margin: 0; font-size: 12px; }
+.placement-adjustments > .field > span:first-child { white-space: nowrap; }
+.placement-adjustments input { min-width: 0; font-size: 13px; }
+.route-port-backdrop, .route-port-dialog { cursor: auto; }
+.device-environment-row { display: flex; align-items: center; gap: 7px; padding: 8px 5px; }
+.device-environment-row > svg { flex-shrink: 0; }
+.device-environment-row > strong { flex: 1; min-width: 0; font-size: 13px; font-weight: 400; }
+.device-environment-row > div { display: flex; gap: 3px; flex-shrink: 0; }
+.device-environment-row button { min-height: 28px; padding: 3px 6px; font-size: 11px; }

@@ -1,4 +1,5 @@
 import type { AssociationType, Device, DevicePort, Dimensions3, Floor, MountingFace, Route, RouteKind, ServiceCategory, Vec2, Vec3, Wall } from '../../shared/types';
+import { rackCableExitWorldPoints } from './rack';
 
 export const MM_PER_M = 1000;
 export const roundMm = (value: number) => Math.round(value);
@@ -25,8 +26,8 @@ export function routeSurfaceBounds(floors: Floor[], floorId: string): RouteSurfa
   return { floorMinimumY, floorMaximumY: 0, ceilingMinimumY: current.ceilingHeightMm, ceilingMaximumY };
 }
 
-export function isAutomaticRoutePoint(point: Vec3): point is Vec3 & { automatic: 'crossing-clearance' } {
-  return (point as Vec3 & { automatic?: string }).automatic === 'crossing-clearance';
+export function isAutomaticRoutePoint(point: Vec3): point is Vec3 & { automatic: 'crossing-clearance' | 'rack-cable-exit' } {
+  return ['crossing-clearance','rack-cable-exit'].includes((point as Vec3 & { automatic?: string }).automatic ?? '');
 }
 export const ceilingRouteHeight = (ceilingHeightMm: number, offsetMm: number) => roundMm(ceilingHeightMm - offsetMm);
 
@@ -211,8 +212,9 @@ export function nearestWallPoint(point: Vec2, walls: Wall[], toleranceMm = 180):
   return nearest ? { ...nearest } : undefined;
 }
 
-export type WallDrawingSnapKind = 'free' | 'grid' | 'wall' | 'corner' | 'cardinal' | 'perpendicular';
+export type WallDrawingSnapKind = 'free' | 'grid' | 'wall' | 'corner' | 'cardinal' | 'perpendicular' | 'alignment';
 export interface WallDrawingSnapResult {
+  guideOrigin?: Vec2;
   point: Vec2;
   kind: WallDrawingSnapKind;
   wallId?: string;
@@ -257,6 +259,10 @@ export function wallDrawingSnap(raw: Vec2, start: Vec2 | undefined, walls: Wall[
   const targetWall = snapToWallsEnabled ? nearestWallProjection(raw, walls, wallToleranceMm) : undefined;
   if (!start) {
     if (targetWall) return { point: targetWall.point, kind: 'wall', wallId: targetWall.wall.id };
+    if (snapToWallsEnabled) {
+      const aligned = wallAxisAlignment(raw,walls,Math.min(100,gridMm/2));
+      if (aligned) return aligned;
+    }
     return snapToGridEnabled ? { point: snapPoint(raw, gridMm), kind: 'grid' } : { point: { ...raw }, kind: 'free' };
   }
   const delta = { x: raw.x - start.x, z: raw.z - start.z }; const rawLength = Math.hypot(delta.x, delta.z);
@@ -282,7 +288,17 @@ export function wallDrawingSnap(raw: Vec2, start: Vec2 | undefined, walls: Wall[
     if (snapToGridEnabled) distanceAlong = snapValue(distanceAlong, gridMm);
     return { point: { x: roundMm(start.x + guide.direction.x * distanceAlong), z: roundMm(start.z + guide.direction.z * distanceAlong) }, kind: guide.kind, guideDirection: guide.direction };
   }
+  if (snapToWallsEnabled) { const aligned=wallAxisAlignment(raw,walls,Math.min(100,gridMm/2)); if(aligned)return aligned; }
   return snapToGridEnabled ? { point: snapPoint(raw, gridMm), kind: 'grid' } : { point: { ...raw }, kind: 'free' };
+}
+
+/** Remote axis references only replace the final grid/free fallback. */
+function wallAxisAlignment(raw:Vec2,walls:Wall[],tolerance:number):WallDrawingSnapResult|undefined {
+  const candidates=walls.flatMap((wall)=>[wall.start,wall.end].flatMap((point)=>[
+    {distance:Math.abs(raw.x-point.x),point:{x:point.x,z:raw.z},wallId:wall.id,origin:point},
+    {distance:Math.abs(raw.z-point.z),point:{x:raw.x,z:point.z},wallId:wall.id,origin:point}
+  ])).filter((candidate)=>candidate.distance<=tolerance).sort((a,b)=>a.distance-b.distance||a.wallId.localeCompare(b.wallId));
+  const best=candidates[0];return best?{point:best.point,kind:'alignment',wallId:best.wallId,guideOrigin:best.origin}:undefined;
 }
 
 /**
@@ -308,30 +324,69 @@ export function wallRenderEndExtensions(wall: Wall, walls: Wall[], toleranceMm =
   return { startMm: extensionAt(wall.start), endMm: extensionAt(wall.end) };
 }
 
-export interface WallRenderEndProfile { negativeDepthMm: number; positiveDepthMm: number; kind: 'square' | 'miter' }
+export interface WallRenderEndProfile { negativeDepthMm: number; positiveDepthMm: number; kind: 'square' | 'miter'; stepSlope?: number; steps?: { depthMm: number; negativeOffsetMm: number; positiveOffsetMm: number }[] }
 export interface WallRenderEndProfiles { start: WallRenderEndProfile; end: WallRenderEndProfile }
 
-/**
- * Returns a shared miter plane for a simple endpoint-to-endpoint corner. The
- * profile is linear through the wall depth, so core and both drywall layers
- * meet on the same seam without changing either wall record.
- */
+function endpointBridge(a:Vec2,b:Vec2,wall:Wall,other:Wall,walls:Wall[],toleranceMm:number){
+  return walls.some(bridge=>bridge.id!==wall.id&&bridge.id!==other.id&&bridge.floorId===wall.floorId&&!bridge.hidden&&(
+    distance2(a,bridge.start)<=toleranceMm&&distance2(b,bridge.end)<=toleranceMm||
+    distance2(a,bridge.end)<=toleranceMm&&distance2(b,bridge.start)<=toleranceMm));
+}
+
+/** Offset lining may join axes across their depth, but not across a separate
+ * explicit return wall or at the opposite end of the current segment. */
+function wallEndpointNeighbor(wall:Wall,other:Wall,end:'start'|'end',walls:Wall[],toleranceMm=8):'start'|'end'|undefined{
+  const endpoint=wall[end];
+  const otherEnd=distance2(endpoint,other.start)<=distance2(endpoint,other.end)?'start':'end';
+  const target=other[otherEnd],distance=distance2(endpoint,target);
+  if(distance<=toleranceMm)return otherEnd;
+  if(distance2(wall[end==='start'?'end':'start'],target)+toleranceMm<distance)return undefined;
+  if(endpointBridge(endpoint,target,wall,other,walls,toleranceMm))return undefined;
+  const local=worldToWallLocal(other,{...endpoint,y:0});
+  const along=otherEnd==='start'?local.distanceAlongMm:local.distanceAlongMm-wallLength(other);
+  return Math.abs(along)<=toleranceMm&&Math.abs(local.depthMm)<=other.thicknessMm/2+toleranceMm?otherEnd:undefined;
+}
+
+/** Shared finished-face profiles: mitred corners, square continuations and
+ * stepped T-junctions, without changing saved wall coordinates. */
 export function wallRenderEndProfiles(wall: Wall, walls: Wall[], toleranceMm = 8): WallRenderEndProfiles {
   const squareExtensions = wallRenderEndExtensions(wall, walls, toleranceMm);
   const length = Math.max(1, wallLength(wall)); const tangent = { x: (wall.end.x - wall.start.x) / length, z: (wall.end.z - wall.start.z) / length }; const normal = { x: -tangent.z, z: tangent.x };
   const profileAt = (endpoint: Vec2, endpointKind: 'start' | 'end'): WallRenderEndProfile => {
     const allConnected = walls.flatMap((other) => {
       if (other.id === wall.id || other.floorId !== wall.floorId) return [];
-      const atStart = distance2(endpoint, other.start) <= toleranceMm; const atEnd = distance2(endpoint, other.end) <= toleranceMm;
-      if (!atStart && !atEnd) return [];
+      // Finished faces can meet even when asymmetric lining offsets the saved
+      // drawing axes. Accept an endpoint across the wall depth, not a distant
+      // endpoint along its length (which would steal short return corners).
+      const neighborEnd=wallEndpointNeighbor(wall,other,endpointKind,walls,toleranceMm);
+      if(!neighborEnd)return [];
+      const atStart=neighborEnd==='start';
       const otherLength = Math.max(1, wallLength(other)); const otherTangent = { x: (other.end.x - other.start.x) / otherLength, z: (other.end.z - other.start.z) / otherLength };
       const cross = Math.abs(tangent.x * otherTangent.z - tangent.z * otherTangent.x);
       const interior = atStart ? otherTangent : { x: -otherTangent.x, z: -otherTangent.z };
       return [{ wall: other, atStart, tangent: otherTangent, interior, cross }];
     });
-    const fallback = endpointKind === 'start' ? -squareExtensions.startMm : squareExtensions.endMm;
+    const fallback = (endpointKind === 'start' ? -squareExtensions.startMm : squareExtensions.endMm) || 0;
     const collinear = allConnected.filter((item) => item.cross < .15);
     const connected = allConnected.filter((item) => item.cross >= .15);
+    // A branch meeting the middle of a wall must terminate on its face, not
+    // on an axis-aligned square cap (which leaves wedges at oblique T joins).
+    if (!allConnected.length) {
+      const host = walls.find((other) => other.id !== wall.id && other.floorId === wall.floorId && nearestWallProjection(endpoint, [other], toleranceMm));
+      if (host) {
+        const hostLength = Math.max(1, wallLength(host));
+        const hn = { x: -(host.end.z - host.start.z) / hostLength, z: (host.end.x - host.start.x) / hostLength };
+        const along = tangent.x * hn.x + tangent.z * hn.z;
+        if (Math.abs(along) > .15) {
+          const interior = endpointKind === 'start' ? along : -along;
+          const hostDepth = (endpoint.x - host.start.x) * hn.x + (endpoint.z - host.start.z) * hn.z;
+          const face = Math.sign(interior) * host.thicknessMm / 2;
+          const atDepth = (depth: number) => roundMm((face - hostDepth - depth * (normal.x * hn.x + normal.z * hn.z)) / along);
+          const negativeDepthMm = atDepth(-wall.thicknessMm / 2); const positiveDepthMm = atDepth(wall.thicknessMm / 2);
+          return { negativeDepthMm, positiveDepthMm, kind: negativeDepthMm === positiveDepthMm ? 'square' : 'miter' };
+        }
+      }
+    }
     if (collinear.length && connected.length) {
       // A straight wall run split into separate editable records must remain
       // square through a T-junction. Mitring both halves against the branch
@@ -354,12 +409,27 @@ export function wallRenderEndProfiles(wall: Wall, walls: Wall[], toleranceMm = 8
           const reach = Math.max(...source.map((item) => item.wall.thicknessMm / 2 / Math.max(item.cross, .001)));
           return roundMm((endpointKind === 'start' ? 1 : -1) * reach);
         };
-        return { negativeDepthMm: signedReach(-1), positiveDepthMm: signedReach(1), kind: 'miter' };
+        const negativeDepthMm=signedReach(-1); const positiveDepthMm=signedReach(1);
+        return { negativeDepthMm, positiveDepthMm, kind: 'miter', ...(negativeDepthMm!==positiveDepthMm ? {steps:[{depthMm:0,negativeOffsetMm:negativeDepthMm,positiveOffsetMm:positiveDepthMm}]} : {}) };
       }
     }
     if (connected.length !== 1) return { negativeDepthMm: fallback, positiveDepthMm: fallback, kind: 'square' };
     const other = connected[0]; const currentInterior = endpointKind === 'start' ? tangent : { x: -tangent.x, z: -tangent.z };
     const otherInterior = other.atStart ? other.tangent : { x: -other.tangent.x, z: -other.tangent.z };
+    if (wall.thicknessMm !== other.wall.thicknessMm) {
+      // Unequal wall widths need a weighted seam between their actual face
+      // intersections, not a 45-degree bisector of their centre lines.
+      const on={x:-other.tangent.z,z:other.tangent.x};
+      const cross=tangent.x*other.tangent.z-tangent.z*other.tangent.x;
+      const sidePair=Math.sign((normal.x*otherInterior.x+normal.z*otherInterior.z)*(on.x*currentInterior.x+on.z*currentInterior.z));
+      const offset=(side:number)=>{
+        const depth=side*wall.thicknessMm/2;const otherDepth=side*sidePair*other.wall.thicknessMm/2;
+        const dx=other.wall.start.x+on.x*otherDepth-endpoint.x-normal.x*depth;
+        const dz=other.wall.start.z+on.z*otherDepth-endpoint.z-normal.z*depth;
+        return roundMm((dx*other.tangent.z-dz*other.tangent.x)/cross);
+      };
+      if(Math.abs(cross)>.15)return {negativeDepthMm:offset(-1),positiveDepthMm:offset(1),kind:'miter'};
+    }
     // The miter is the separator between the two rays that continue inward
     // from the shared endpoint. Using their bisector makes the result
     // independent of which endpoint/drawing direction each wall uses.
@@ -378,6 +448,117 @@ export function wallRenderEndProfiles(wall: Wall, walls: Wall[], toleranceMm = 8
 }
 
 export interface WallRenderIntersectionCut { startMm: number; endMm: number; heightMm: number; otherWallId: string }
+
+/** Concrete joins use core axes, not the centre of asymmetric drywall layers. */
+export function wallCoreEndProfiles(wall: Wall, walls: Wall[]): WallRenderEndProfiles {
+  const coreWall = (item: Wall): Wall => {
+    const offset = (item.liningLeftMm - item.liningRightMm) / 2;
+    const start = wallLocalToWorld(item, 0, 0, offset); const end = wallLocalToWorld(item, wallLength(item), 0, offset);
+    return { ...item, start: { x: start.x, z: start.z }, end: { x: end.x, z: end.z }, thicknessMm: item.structuralThicknessMm };
+  };
+  const core = coreWall(wall); const length = Math.max(1, wallLength(core));
+  const t = { x: (core.end.x - core.start.x) / length, z: (core.end.z - core.start.z) / length }; const n = { x: -t.z, z: t.x };
+  const fallback = wallRenderEndProfiles(core, walls.map(coreWall));
+  const at = (end: 'start' | 'end'): WallRenderEndProfile => {
+    const endpoint = core[end]; const originalEndpoint = wall[end]; const interiorSign = end === 'start' ? 1 : -1;
+    const neighbors = walls.filter((other) => other.id !== wall.id && other.floorId === wall.floorId);
+    const exactHosts = neighbors.filter((host) => {
+      const local = worldToWallLocal(host,{...originalEndpoint,y:0});
+      return Math.abs(local.depthMm)<=8 && local.distanceAlongMm>8 && local.distanceAlongMm<wallLength(host)-8;
+    });
+    // A real midspan attachment outranks nearby unrelated endpoints. Proximity
+    // alone must not turn a perpendicular T branch into an L-corner miter.
+    if (exactHosts.length) {
+      const host=coreWall(exactHosts.sort((a,b)=>a.id.localeCompare(b.id))[0]);
+      const hl=Math.max(1,wallLength(host)); const hn={x:-(host.end.z-host.start.z)/hl,z:(host.end.x-host.start.x)/hl};
+      const along=t.x*hn.x+t.z*hn.z;
+      if (Math.abs(along)>.15) {
+        const face=Math.sign(along*interiorSign)*host.thicknessMm/2;
+        const hostDepth=(endpoint.x-host.start.x)*hn.x+(endpoint.z-host.start.z)*hn.z;
+        const offset=(side:number)=>roundMm((face-hostDepth-side*core.thicknessMm/2*(n.x*hn.x+n.z*hn.z))/along);
+        const negativeDepthMm=offset(-1); const positiveDepthMm=offset(1);
+        return {negativeDepthMm,positiveDepthMm,kind:negativeDepthMm===positiveDepthMm?'square':'miter'};
+      }
+    }
+    // Resolve topology on the saved drawing axes BEFORE applying asymmetric
+    // lining offsets. A straight continuation owns a square shared end plane;
+    // an oblique third branch must never miter a triangular gap into that run.
+    const straightContinuation = walls.some((other) => {
+      if (other.id === wall.id || other.floorId !== wall.floorId) return false;
+      const otherStart = distance2(originalEndpoint, other.start) <= 8;
+      const otherEnd = distance2(originalEndpoint, other.end) <= 8;
+      if (!otherStart && !otherEnd) return false;
+      const otherLength = Math.max(1, wallLength(other));
+      const otherSign = otherStart ? 1 : -1;
+      const ox = (other.end.x - other.start.x) / otherLength;
+      const oz = (other.end.z - other.start.z) / otherLength;
+      return Math.abs(t.x * oz - t.z * ox) < .001 && (t.x * ox + t.z * oz) * interiorSign * otherSign < -.999;
+    });
+    if (straightContinuation) return { negativeDepthMm: 0, positiveDepthMm: 0, kind: 'square' };
+    // Near-coincident, parallel continuations are butt joints too. A small
+    // endpoint offset must not make a nearby perpendicular wall steal the join.
+    const parallel=neighbors.flatMap((other)=>{
+      const length=Math.max(1,wallLength(other)); const ot={x:(other.end.x-other.start.x)/length,z:(other.end.z-other.start.z)/length};
+      if(Math.abs(t.x*ot.z-t.z*ot.x)>.001)return [];
+      const nearStart=distance2(originalEndpoint,other.start)<distance2(originalEndpoint,other.end);const p=nearStart?other.start:other.end;const sign=nearStart?1:-1;
+      if(endpointBridge(originalEndpoint,p,wall,other,walls,8))return [];
+      if((t.x*ot.x+t.z*ot.z)*interiorSign*sign>-.999)return [];
+      const dx=p.x-originalEndpoint.x;const dz=p.z-originalEndpoint.z;const along=dx*t.x+dz*t.z;
+      const otherCore=coreWall(other);
+      const coreDepth=(otherCore.start.x-endpoint.x)*n.x+(otherCore.start.z-endpoint.z)*n.z;
+      // A butt continuation is valid while the actual concrete sections
+      // overlap. A fixed 80 mm lateral threshold breaks aligned finished faces
+      // when one wall has thicker or one-sided drywall.
+      if(Math.abs(along)>80 || Math.abs(coreDepth)>Math.max(core.thicknessMm,otherCore.thicknessMm)/2+8)return [];
+      return [{along,distance:Math.hypot(dx,dz)}];
+    }).sort((a,b)=>a.distance-b.distance)[0];
+    if(parallel){const offset=roundMm(parallel.along/2);return {negativeDepthMm:offset,positiveDepthMm:offset,kind:'square'};}
+    const endpointNeighbors=neighbors.filter(other=>wallEndpointNeighbor(wall,other,end,walls));
+    const inward=(other:Wall)=>{
+      const sign=distance2(originalEndpoint,other.start)<=distance2(originalEndpoint,other.end)?1:-1; const l=Math.max(1,wallLength(other));
+      return {x:(other.end.x-other.start.x)/l*sign,z:(other.end.z-other.start.z)/l*sign};
+    };
+    const throughPair=endpointNeighbors.flatMap((first,index)=>endpointNeighbors.slice(index+1).map((second)=>[first,second] as const)).find(([first,second])=>{
+      const a=inward(first);const b=inward(second);return Math.abs(a.x*b.z-a.z*b.x)<.001 && a.x*b.x+a.z*b.z<-.999;
+    });
+    if (throughPair) {
+      const offset=(side:number)=>{
+        const originalHost=throughPair.find((host)=>{const ray=inward(host);return (ray.x*n.x+ray.z*n.z)*side>0;})??throughPair[0];
+        const host=coreWall(originalHost); const hl=Math.max(1,wallLength(host)); const hn={x:-(host.end.z-host.start.z)/hl,z:(host.end.x-host.start.x)/hl};
+        const along=t.x*hn.x+t.z*hn.z;if(Math.abs(along)<.001)return 0;
+        const face=Math.sign(along*interiorSign)*host.thicknessMm/2;
+        const hostDepth=(endpoint.x-host.start.x)*hn.x+(endpoint.z-host.start.z)*hn.z;
+        return roundMm((face-hostDepth-side*core.thicknessMm/2*(n.x*hn.x+n.z*hn.z))/along);
+      };
+      const negativeDepthMm=offset(-1); const positiveDepthMm=offset(1);
+      // The trunk changes thickness at its shared endpoint. Its receiving
+      // surface is stepped, not a diagonal plane connecting the two faces.
+      const jointDepth=(originalEndpoint.x-endpoint.x)*n.x+(originalEndpoint.z-endpoint.z)*n.z;
+      const host=coreWall(throughPair[0]);const hl=Math.max(1,wallLength(host));const hn={x:-(host.end.z-host.start.z)/hl,z:(host.end.x-host.start.x)/hl};
+      const slope=-(n.x*hn.x+n.z*hn.z)/(t.x*hn.x+t.z*hn.z);
+      return {negativeDepthMm,positiveDepthMm,kind:negativeDepthMm===positiveDepthMm?'square':'miter',...(negativeDepthMm!==positiveDepthMm ? {stepSlope:slope,steps:[{depthMm:jointDepth,negativeOffsetMm:roundMm(negativeDepthMm+slope*(jointDepth+core.thicknessMm/2)),positiveOffsetMm:roundMm(positiveDepthMm+slope*(jointDepth-core.thicknessMm/2))}]} : {})};
+    }
+    const candidates = walls.filter((other) => other.id !== wall.id && other.floorId === wall.floorId).flatMap((other) => {
+      const distance = Math.min(distance2(originalEndpoint, other.start), distance2(originalEndpoint, other.end));
+      if (distance > Math.min(80,Math.max(wall.thicknessMm, other.thicknessMm))) return [];
+      const target = coreWall(other); const ol = Math.max(1, wallLength(target)); const ot = { x: (target.end.x - target.start.x) / ol, z: (target.end.z - target.start.z) / ol }; const on = { x: -ot.z, z: ot.x };
+      const cross = t.x * ot.z - t.z * ot.x; if (Math.abs(cross) < .15) return [];
+      const otherStart = distance2(originalEndpoint, other.start) <= distance2(originalEndpoint, other.end); const otherInteriorSign = otherStart ? 1 : -1;
+      const pairedSide = Math.sign((n.x * ot.x + n.z * ot.z) * otherInteriorSign * (on.x * t.x + on.z * t.z) * interiorSign);
+      const offsetAt = (side: number) => {
+        const depth = side * core.thicknessMm / 2; const otherDepth = side * pairedSide * target.thicknessMm / 2;
+        const dx = target.start.x + on.x * otherDepth - endpoint.x - n.x * depth;
+        const dz = target.start.z + on.z * otherDepth - endpoint.z - n.z * depth;
+        return roundMm((dx * ot.z - dz * ot.x) / cross);
+      };
+      const negativeDepthMm = offsetAt(-1); const positiveDepthMm = offsetAt(1);
+      if (Math.max(Math.abs(negativeDepthMm), Math.abs(positiveDepthMm)) > Math.max(wall.thicknessMm, other.thicknessMm) * 3) return [];
+      return [{ distance, profile: { negativeDepthMm, positiveDepthMm, kind: 'miter' as const } }];
+    }).sort((a, b) => a.distance - b.distance);
+    return candidates[0]?.profile ?? fallback[end];
+  };
+  return { start: at('start'), end: at('end') };
+}
 
 /**
  * Removes duplicate rendered volume at true mid-span wall intersections.
@@ -553,7 +734,7 @@ export function deviceRouteEndpointWorldPosition(device: Device, port: DevicePor
     : devicePortWorldPosition(device, port);
 }
 
-function rotateDeviceLocalVector(device: Device, vector: Vec3): Vec3 {
+function rotateDeviceLocalVector(device: Pick<Device,'rotationDeg'>, vector: Vec3): Vec3 {
   const xAngle = device.rotationDeg.x * Math.PI / 180; const yAngle = device.rotationDeg.y * Math.PI / 180; const zAngle = device.rotationDeg.z * Math.PI / 180;
   const cx = Math.cos(xAngle); const sx = Math.sin(xAngle); const cy = Math.cos(yAngle); const sy = Math.sin(yAngle); const cz = Math.cos(zAngle); const sz = Math.sin(zAngle);
   const afterZ = { x: vector.x * cz - vector.y * sz, y: vector.x * sz + vector.y * cz, z: vector.z };
@@ -599,6 +780,8 @@ export function routeSegmentCrossesDeviceBody(start: Vec3, end: Vec3, device: De
 export function deviceSafeTerminalLead(device: Device, port: DevicePort, concealedPoint: Vec3, clearanceMm = 10): Vec3[] {
   const portWorld = devicePortWorldPosition(device, port);
   const endpointWorld = deviceRouteEndpointWorldPosition(device, port);
+  const rackExit = device.typeId === 'rack' ? rackCableExitWorldPoints(device, port.id) : undefined;
+  if (rackExit) return [concealedPoint, rackExit.managed, rackExit.opening, endpointWorld];
   if (['junction-box', 'electrical-panel'].includes(device.typeId) || !routeSegmentCrossesDeviceBody(concealedPoint, portWorld, device)) return [concealedPoint, endpointWorld];
   const half = { x: device.dimensions.width / 2, y: device.dimensions.height / 2, z: device.dimensions.depth / 2 };
   const margin = Math.max(2, clearanceMm); const shell = { x: half.x + margin, y: half.y + margin, z: half.z + margin };
@@ -627,6 +810,37 @@ export function deviceSafeTerminalLead(device: Device, port: DevicePort, conceal
   return path;
 }
 
+/**
+ * Make the shared rack cable opening authoritative after routing, conflict
+ * resolution, or rack edits. The inserted controls are physical management
+ * points, not user-authored turning points.
+ */
+export function enforceRackCableExitRoute(route: Route, devices: Device[]): Route {
+  if (route.points.length < 2) return route;
+  const endpointDevice = (atStart: boolean) => devices.find((device) => device.id === (atStart ? route.sourceDeviceId : route.destinationDeviceId));
+  const endpointPort = (device: Device, atStart: boolean) => device.ports.find((port) => port.id === (atStart ? route.sourcePortId : route.destinationPortId));
+  const automaticExit = (point: Route['points'][number]) => point.automatic === 'rack-cable-exit';
+  const makePoint = (point: Vec3, order: number, automatic?: Route['points'][number]['automatic'], existing?: Route['points'][number]): Route['points'][number] => ({ ...point, id: existing?.id ?? crypto.randomUUID(), order, ...(automatic ? { automatic } : {}) });
+  const applyEndpoint = (input: Route['points'], atStart: boolean) => {
+    const device = endpointDevice(atStart); if (!device || device.typeId !== 'rack' || !device.rackConfiguration?.cableExit) return input;
+    const port = endpointPort(device, atStart); if (!port || input.length < 2) return input;
+    if (atStart) {
+      let anchorIndex = 1; while (anchorIndex < input.length - 1 && automaticExit(input[anchorIndex])) anchorIndex++;
+      const anchor = input[anchorIndex]; const lead = [...deviceSafeTerminalLead(device, port, anchor)].reverse();
+      const replacement = lead.map((point, index) => makePoint(point, index, index > 0 && index < lead.length - 1 ? 'rack-cable-exit' : undefined, index === 0 ? input[0] : index === lead.length - 1 ? anchor : undefined));
+      return [...replacement, ...input.slice(anchorIndex + 1)];
+    }
+    let anchorIndex = input.length - 2; while (anchorIndex > 0 && automaticExit(input[anchorIndex])) anchorIndex--;
+    const anchor = input[anchorIndex]; const lead = deviceSafeTerminalLead(device, port, anchor);
+    const replacement = lead.map((point, index) => makePoint(point, index, index > 0 && index < lead.length - 1 ? 'rack-cable-exit' : undefined, index === 0 ? anchor : index === lead.length - 1 ? input[input.length - 1] : undefined));
+    return [...input.slice(0, anchorIndex), ...replacement];
+  };
+  const points = applyEndpoint(applyEndpoint(route.points, true), false)
+    .reduce<Route['points']>((items, point) => { if (!items.length || distance3(items[items.length - 1], point) > 1) items.push(point); return items; }, [])
+    .map((point, order) => ({ ...point, order }));
+  return points.length === route.points.length && points.every((point, index) => point.x === route.points[index].x && point.y === route.points[index].y && point.z === route.points[index].z && point.automatic === route.points[index].automatic) ? route : { ...route, points };
+}
+
 /** Keeps connected routes on their physical termination point after the device moves or rotates. */
 export function reattachRouteEndpointsToDevice(route: Route, device: Device, deviceFloorElevationMm = 0, routeFloorElevationMm = 0): Route {
   if (route.sourceDeviceId !== device.id && route.destinationDeviceId !== device.id || !route.points.length) return route;
@@ -637,13 +851,20 @@ export function reattachRouteEndpointsToDevice(route: Route, device: Device, dev
   };
   if (route.sourceDeviceId === device.id) attach(0, route.sourcePortId);
   if (route.destinationDeviceId === device.id) attach(points.length - 1, route.destinationPortId);
-  return points.some((point, index) => point.x !== route.points[index].x || point.y !== route.points[index].y || point.z !== route.points[index].z) ? { ...route, points } : route;
+  const attached = points.some((point, index) => point.x !== route.points[index].x || point.y !== route.points[index].y || point.z !== route.points[index].z) ? { ...route, points } : route;
+  const adjustedDevice = elevationDelta ? { ...device, position: { ...device.position, y: device.position.y + elevationDelta } } : device;
+  return device.typeId === 'rack' ? enforceRackCableExitRoute(attached, [adjustedDevice]) : attached;
 }
 
 export function mountingFaceOffset(dimensions: Dimensions3, face: MountingFace): number {
   if (face === 'top' || face === 'bottom') return dimensions.height / 2;
   if (face === 'left' || face === 'right') return dimensions.width / 2;
   return dimensions.depth / 2;
+}
+
+/** World-space vertical support after the same XYZ Euler rotation as the model. */
+export function deviceVerticalHalfExtentMm(dimensions:Dimensions3,rotationDeg:Vec3):number{
+  return Math.ceil(Math.abs(rotateDeviceLocalVector({rotationDeg},{x:dimensions.width/2,y:0,z:0}).y)+Math.abs(rotateDeviceLocalVector({rotationDeg},{x:0,y:dimensions.height/2,z:0}).y)+Math.abs(rotateDeviceLocalVector({rotationDeg},{x:0,y:0,z:dimensions.depth/2}).y)-1e-8);
 }
 
 /** Recess of the mounted BACK face measured inward from the selected wall surface. */
@@ -661,10 +882,11 @@ export function wallMountedPosition(wall: Wall, surfacePoint: Vec3, dimensions: 
   const side = wallSide === 'center' ? (local.depthMm < 0 ? 'right' : 'left') : wallSide;
   const direction = side === 'right' ? -1 : 1;
   const centerDepth = direction * (wall.thicknessMm / 2 + mountingFaceOffset(dimensions, backFace));
+  const halfHeight=deviceVerticalHalfExtentMm(dimensions,mountingRotation(backFace,'wall',wall,side));
   return wallLocalToWorld(
     wall,
     Math.max(0, Math.min(wallLength(wall), local.distanceAlongMm)),
-    Math.max(0, Math.min(wall.heightMm, local.heightMm)),
+    Math.max(halfHeight, Math.min(wall.heightMm-halfHeight, local.heightMm)),
     centerDepth
   );
 }

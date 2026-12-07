@@ -1,5 +1,6 @@
 import type { AssociationType, Category, DevicePortTemplate, DeviceType, Dimensions3, MountingFace, ServiceCategory } from '../shared/types';
 import { defaultDeviceDisplayColor, PROJECT_SERVICE_COLORS } from './lib/italianColors';
+import { createDefaultRackConfiguration } from './lib/rack';
 
 const mm = (width: number, height: number, depth: number): Dimensions3 => ({ width, height, depth });
 const port = (name: string, serviceCategory: ServiceCategory, direction: DevicePortTemplate['direction'], face: MountingFace, position: DevicePortTemplate['position'], connectorType = '', spaceRequiredMm = 30, required = true): DevicePortTemplate => ({
@@ -63,6 +64,7 @@ const defs: Array<[string, string, ServiceCategory, DeviceType['shape'], Dimensi
   ['doorbell-speaker', 'PoE doorbell speaker', 'security', 'plate', mm(140, 140, 45)],
   ['door-sensor', 'Door sensor', 'security', 'plate', mm(80, 20, 20)],
   ['motion-sensor', 'Motion sensor', 'sensors', 'cylinder', mm(100, 70, 100)],
+  ['outdoor-motion-sensor', 'Outdoor motion sensor', 'sensors', 'box', mm(70, 120, 60)],
   ['alarm-siren', 'Alarm siren', 'security', 'box', mm(180, 140, 70)],
   ['alarm-panel', 'Alarm control panel', 'security', 'box', mm(300, 400, 100)],
   ['intercom', 'Intercom', 'security', 'plate', mm(120, 220, 35)],
@@ -106,6 +108,7 @@ const defs: Array<[string, string, ServiceCategory, DeviceType['shape'], Dimensi
   ['solar-battery-storage', 'Solar battery storage', 'storage', 'box', mm(700, 1200, 300)],
   ['custom-container', 'Custom technical container', 'storage', 'box', mm(1000, 1000, 1000)],
   ['column', 'Column', 'structural', 'box', mm(300, 2700, 300)],
+  ['chimney', 'Chimney', 'structural', 'box', mm(600, 2700, 600)],
   ['door-opening', 'Door opening', 'structural', 'plate', mm(900, 2100, 150)],
   ['window-opening', 'Window opening', 'structural', 'plate', mm(1200, 1200, 150)],
   ['staircase', 'Staircase', 'structural', 'staircase', mm(1000, 2700, 3000)],
@@ -130,13 +133,14 @@ const defs: Array<[string, string, ServiceCategory, DeviceType['shape'], Dimensi
 ];
 
 const furnitureIds = new Set(defs.map(([id]) => id).filter((id) => id.startsWith('furniture-')));
-const structureIds = new Set(['column', 'door-opening', 'window-opening', 'staircase']);
+const structureIds = new Set(['column', 'chimney', 'door-opening', 'window-opening', 'staircase']);
 const defaultAssociation: Partial<Record<string, AssociationType>> = {
   'access-point': 'ceiling', 'smoke-detector': 'ceiling', 'multi-detector': 'ceiling', 'light-point': 'ceiling',
   'drain-point': 'floor', 'water-leak-sensor': 'floor', 'floor-transition': 'floor', 'solar-panel': 'floor', 'tv-antenna': 'floor', 'rack': 'floor', 'indoor-camera': 'floor'
 };
 const defaultBackFace: Partial<Record<string, DeviceType['defaultBackFace']>> = { 'access-point': 'back', 'indoor-camera': 'bottom' };
 const defaultPorts: Partial<Record<string, DevicePortTemplate[]>> = {
+  'outdoor-motion-sensor': [port('12 V DC input','electrical','input','back',{x:-15,y:-35,z:-30},'terminal'),port('Motion / alarm output','sensors','output','back',{x:15,y:-35,z:-30},'alarm contact')],
   'power-outlet': [port('230 V output', 'electrical', 'output', 'back', { x: 0, y: 0, z: -18 }, 'CEE 7/3')],
   'junction-box': [port('Circuit input', 'electrical', 'bidirectional', 'back', { x: -25, y: 0, z: -25 }, 'terminal', 35), port('Circuit output', 'electrical', 'bidirectional', 'back', { x: 25, y: 0, z: -25 }, 'terminal', 35)],
   'switch': [port('230 V input', 'electrical', 'input', 'back', { x: -20, y: -20, z: -15 }, 'terminal'), port('Switched output', 'electrical', 'output', 'back', { x: 20, y: -20, z: -15 }, 'terminal')],
@@ -203,6 +207,7 @@ export const DEFAULT_DEVICE_TYPES: DeviceType[] = defs.map(([id, name, serviceCa
   family: id === 'floor-transition' ? 'transition' : furnitureIds.has(id) ? 'furniture' : structureIds.has(id) ? 'structure' : 'device',
   defaultBackFace: defaultBackFace[id] ?? ((defaultAssociation[id] ?? (structureIds.has(id) || furnitureIds.has(id) ? 'floor' : 'wall')) === 'floor' ? 'bottom' : (defaultAssociation[id] ?? 'wall') === 'ceiling' ? 'top' : 'back'), defaultAssociation: defaultAssociation[id] ?? (structureIds.has(id) || furnitureIds.has(id) ? 'floor' : 'wall'),
   defaultPorts: structuredClone(defaultPorts[id] ?? (!structureIds.has(id) && id !== 'floor-transition' && !furnitureIds.has(id) ? [port('Service connection', consolidatedServiceCategory(serviceCategory), 'bidirectional', 'back', { x: 0, y: 0, z: -defaultDimensions.depth / 2 })] : [])),
+  defaultRackConfiguration: id === 'rack' ? createDefaultRackConfiguration() : undefined,
   unlimitedPorts: unlimitedPortTypes.has(id), defaultPortSpaceMm: unlimitedPortTypes.has(id) ? id === 'electrical-panel' ? 45 : 35 : undefined, custom: false
 }));
 

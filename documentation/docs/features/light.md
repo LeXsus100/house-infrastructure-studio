@@ -10,7 +10,7 @@ description: Active-floor lighting topology, switch tracing, and cable-continuit
   <p>Light provides a focused active-floor view of light points, switches, their documented cable paths, and the junctions, panels, or risers required to connect them.</p>
 </div>
 
-Open **Light** from the header. The workspace uses X-ray automatically and
+Open **Diagnostics → Lighting**, then use the lighting workspace action. The workspace uses X-ray automatically and
 reduces the scene to the lighting network under review. The left side retains
 level navigation, the centre shows the 3D topology, and the right panel presents
 counts, continuity issues, and light-point tracing.

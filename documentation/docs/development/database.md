@@ -34,3 +34,12 @@ Migration `004_visual_metadata.sql` adds device-type default colours and bounded
 Rack layout versions, U capacity, module face/grid positions, editable visible port labels, per-port electrical/network specifications, patch-jack pairs, internal rack leads, and riser route-link pairs are bounded typed value objects in `devices.visual_json`; house-facing patch-panel rear ports remain normalized rows in `device_ports`, and every installed house route continues to reference those port rows explicitly. Riser links contain stable route UUID pairs only and are revalidated against endpoint, floor, kind, service, and one-to-one constraints whenever a project is upgraded or an affected route changes.
 
 Indexes cover the main project/floor lookups, room/wall and device attachments, route-point ordering, and project measurements. The migration finishes with `PRAGMA optimize`.
+
+## 0.4.2 value objects and project copies
+
+Blueprint records include optional scale references and paired registration
+anchors. Rack configuration includes a bounded cable-exit face, position, size,
+and management depth. These extensions use the existing validated JSON fields.
+Project duplication and backup import create fresh identifiers across floors,
+walls, rooms, devices, ports, routes, measurements, rack relationships, and photo
+records, then remap their references to keep the restored project independent.
